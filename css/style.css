@@ -1,6 +1,6 @@
 /* 誰是臥底 —— 摺起來的祕密紙條
-   顏色只有：白底、近黑字、兩種灰、出局灰、一個鈷藍重點色。
-   動畫只有兩處：卡片翻開／蓋上、出局揭曉。 */
+   顏色：白底、近黑字、灰階、一個鈷藍重點色；印章紅只用在「出局」印章。
+   漸層只有一處：紙條的摺痕。不用任何 3D 變形，動畫只動 transform、opacity、clip-path。 */
 
 @font-face {
   font-family: "LXGW WenKai TC";
@@ -27,6 +27,12 @@
   --accent: #2F4BFF;
   --accent-press: #2238E0;
   --out: #BDBDBD;
+  /* 紙條：偏冷的米白，不是奶油黃 */
+  --paper: #FAFAF7;
+  --paper-fold: #F1F1ED;
+  --paper-shadow: 0 4px 18px rgba(17, 17, 17, 0.10);
+  /* 印章紅：只能用在「出局」印章 */
+  --stamp: #E0362C;
 
   --font-ui: "Noto Sans TC", -apple-system, BlinkMacSystemFont, "PingFang TC", "Heiti TC", "Microsoft JhengHei", sans-serif;
   --font-card: "LXGW WenKai TC", "Kaiti TC", "BiauKai", "DFKai-SB", "STKaiti", serif;
@@ -781,7 +787,76 @@ summary:focus-visible,
   margin-bottom: 10px;
 }
 
+/* ---------- 共用：紙 ---------- */
+
+/* 紙紋：固定的一張小 PNG（不是每次隨機），疊 5% */
+.paper-grain::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: url("../img/paper-noise.png") 0 0 / 256px 256px repeat;
+  opacity: 0.05;
+  pointer-events: none;
+}
+
+/* 印章：印章紅、方形、微微旋轉、印泥斑駁（遮罩是固定的 PNG） */
+.stamp {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 0.09em solid var(--stamp);
+  border-radius: 0.1em;
+  color: var(--stamp);
+  font-family: var(--font-card);
+  font-weight: 700;
+  line-height: 1;
+  transform: rotate(-6deg);
+  -webkit-mask-image: url("../img/stamp-mask.png");
+  mask-image: url("../img/stamp-mask.png");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
+.stamp-mini {
+  flex-direction: row;
+  padding: 0.18em 0.28em;
+  font-size: 13px;
+  border-width: 1.5px;
+  letter-spacing: 0.04em;
+}
+
 /* ---------- 發詞 ---------- */
+
+/* 交接畫面是全黑舞台；看詞畫面是白色桌面 */
+html[data-stage="dark"],
+html[data-stage="dark"] body {
+  background: var(--ink);
+}
+
+.screen.is-dark {
+  background: var(--ink);
+  color: #FFFFFF;
+}
+
+.is-dark .topbar-left,
+.is-dark .menu-btn,
+.is-dark .deal-progress-text {
+  color: var(--muted);
+}
+
+.is-dark .menu-btn:active {
+  background: #262626;
+}
+
+.is-dark .deal-progress-bar {
+  background: #333333;
+}
+
+.is-dark .deal-progress-bar > span {
+  background: #FFFFFF;
+}
 
 .deal-progress {
   display: flex;
@@ -816,11 +891,44 @@ summary:focus-visible,
 }
 
 .handoff-name {
-  margin-top: 8px;
-  font-size: 80px;
+  margin-top: 16px;
+  font-family: var(--font-card);
   font-weight: 700;
   line-height: 1.15;
-  word-break: break-all;
+  white-space: nowrap;
+}
+
+/* 名字進場：模糊到清楚、字距從寬收到正常（每個字用 transform 收攏），只跑一次 */
+.handoff-name .ch {
+  display: inline-block;
+  animation: name-in 400ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes name-in {
+  from {
+    opacity: 0;
+    filter: blur(14px);
+    transform: translateX(var(--spread, 0));
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+.btn-light {
+  min-height: 72px;
+  border-color: #FFFFFF;
+  background: #FFFFFF;
+  color: var(--ink);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.btn-light:active {
+  border-color: var(--line);
+  background: var(--line);
 }
 
 .done-title {
@@ -840,13 +948,25 @@ summary:focus-visible,
   margin-bottom: 40px;
 }
 
-/* 紙條卡片：尺寸固定，不隨字數改變 */
+/* 開始 → 全黑舞台 → 第一個交接畫面 */
+.curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--ink);
+  animation: fade 180ms ease-out both;
+}
+
+/* 紙條卡片：尺寸固定，不隨字數改變。
+   三層疊在同一個位置：紙（不含任何字）、正面（摺痕、封口、按住看詞）、背面（詞）。
+   蓋著：正面 visible、背面 hidden。打開：正面 hidden、背面 visible，從摺痕往上下展開。
+   沒有任何 3D 變形，所以不會有鏡像透過來。 */
 .note {
+  --note-w: min(70vw, calc((100vh - 330px) * 0.75), 600px);
   position: relative;
   flex: none;
-  width: min(70vw, calc((100vh - 330px) * 0.75), 600px);
+  width: var(--note-w);
   aspect-ratio: 3 / 4;
-  perspective: 1600px;
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
@@ -857,90 +977,130 @@ summary:focus-visible,
 
 @supports (height: 100dvh) {
   .note {
-    width: min(70vw, calc((100dvh - 330px) * 0.75), 600px);
+    --note-w: min(70vw, calc((100dvh - 330px) * 0.75), 600px);
   }
 }
 
-.note-inner {
-  position: absolute;
-  inset: 0;
-  -webkit-transform-style: preserve-3d;
-  transform-style: preserve-3d;
-  transition: none; /* 蓋上：立刻 */
-}
-
-.note.open .note-inner {
-  transform: rotateY(180deg);
-  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1); /* 翻開：180ms */
-}
-
+.note-paper,
 .note-face {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border-radius: 3px;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--bg);
-  box-shadow: 0 2px 12px rgba(17, 17, 17, 0.06);
-  -webkit-backface-visibility: hidden;
-  backface-visibility: hidden;
 }
 
-/* 摺痕：三折的紙條 */
-.note-face::before,
-.note-face::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 33.333%;
-  border-color: var(--line);
-  border-style: solid;
-  border-width: 0;
+/* 摺起來的紙：顏色略深一點點，展開的部分才是乾淨的紙色 */
+.note-paper {
+  background: var(--paper-fold);
+  box-shadow: var(--paper-shadow);
 }
 
-.note-face::before {
-  top: 0;
-  border-bottom-width: 1px;
-}
-
-.note-face::after {
-  bottom: 0;
-  border-top-width: 1px;
-}
-
-/* 正面（摺起來）：上下兩折是摺進去的紙邊 */
-.note-front::before,
-.note-front::after {
-  background: var(--tint);
+.note-front {
+  visibility: visible;
 }
 
 .note-back {
-  transform: rotateY(180deg);
+  visibility: hidden;
+  background: var(--paper);
+  -webkit-clip-path: inset(50% 0 50% 0);
+  clip-path: inset(50% 0 50% 0);
+  transition: none; /* 蓋上：立刻 */
+}
+
+.note.open .note-front {
   visibility: hidden;
 }
 
 .note.open .note-back {
   visibility: visible;
+  -webkit-clip-path: inset(0 0 0 0);
+  clip-path: inset(0 0 0 0);
+  transition: clip-path 180ms cubic-bezier(0.2, 0.8, 0.2, 1), -webkit-clip-path 180ms cubic-bezier(0.2, 0.8, 0.2, 1); /* 展開：180ms */
+}
+
+/* 摺痕：全站唯一允許的漸層（凹下去的陰影加一道反光） */
+.note-crease {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 26px;
+  margin-top: -13px;
+  background: linear-gradient(to bottom,
+    rgba(17, 17, 17, 0) 0%,
+    rgba(17, 17, 17, 0.07) 46%,
+    rgba(17, 17, 17, 0.12) 50%,
+    rgba(255, 255, 255, 0.9) 54%,
+    rgba(255, 255, 255, 0) 100%);
+  pointer-events: none;
+}
+
+.note-back .note-crease {
+  opacity: 0.35;
+}
+
+.note-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 13%;
+  font-size: 22px;
+  letter-spacing: 0.24em;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* 封口貼紙：鈷藍圓形，印一個「祕」 */
+.note-seal {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--note-w) * 0.2);
+  height: calc(var(--note-w) * 0.2);
+  margin: calc(var(--note-w) * -0.1) 0 0 calc(var(--note-w) * -0.1);
+  border-radius: 50%;
+  background: var(--accent);
+  color: #FFFFFF;
+  font-family: var(--font-card);
+  font-weight: 700;
+  font-size: calc(var(--note-w) * 0.1);
+  line-height: 1;
+  box-shadow: 0 1px 3px rgba(17, 17, 17, 0.22);
+  transition: none; /* 蓋上：封口直接出現 */
+}
+
+.note-seal::before {
+  content: "";
+  position: absolute;
+  inset: 9%;
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  border-radius: 50%;
+}
+
+.note.open .note-seal {
+  visibility: hidden;
+  opacity: 0;
+  transform: scale(0.4);
+  transition: transform 120ms ease-in, opacity 120ms ease-in, visibility 0s linear 120ms;
 }
 
 .note-content {
-  position: relative;
+  position: absolute;
+  inset: 0;
   z-index: 1;
-  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   padding: 0 7%;
   text-align: center;
 }
 
-.note-hint {
-  font-size: 24px;
-  letter-spacing: 0.24em;
-  color: var(--muted);
-}
-
+/* 像用黑色鋼筆寫上去：一點點墨水暈開，但不能糊 */
 .note-word {
   font-family: var(--font-card);
   font-weight: 700;
@@ -948,10 +1108,15 @@ summary:focus-visible,
   line-height: 1.12;
   white-space: nowrap;
   color: var(--ink);
+  text-shadow: 0 0 0.5px rgba(17, 17, 17, 0.6);
+}
+
+.note-back.is-blank .note-word {
+  color: #4A4A4A;
 }
 
 .note-sub {
-  margin-top: 14px;
+  margin-top: 16px;
   font-size: 18px;
   line-height: 1.5;
   color: var(--muted);
@@ -979,7 +1144,7 @@ summary:focus-visible,
   background: #000000;
 }
 
-/* ---------- 描述 ---------- */
+/* ---------- 描述：圓桌 ---------- */
 
 .stage.describe {
   padding: 8px 16px;
@@ -993,48 +1158,131 @@ summary:focus-visible,
   min-height: 360px;
 }
 
-.ring-line {
+.table-top {
   position: absolute;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  border: 1px solid var(--line);
+  border: 1.5px solid var(--line);
   border-radius: 50%;
+}
+
+/* 桌子正中央的輪數：很淡的浮水印 */
+.table-mark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: baseline;
+  gap: 0.06em;
+  font-family: var(--font-card);
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink);
+  opacity: 0.08;
+  pointer-events: none;
+}
+
+.table-mark-num {
+  font-size: var(--mark-size, 200px);
+}
+
+.table-mark-unit {
+  font-size: calc(var(--mark-size, 200px) * 0.3);
 }
 
 .ring-seats {
   list-style: none;
+  margin: 0;
   padding: 0;
 }
 
+/* 每個人是一張小紙片 */
 .seat {
   position: absolute;
-  transform: translate(-50%, -50%);
+  left: 0;
+  top: 0;
+  z-index: 1;
   width: var(--seat-w, 120px);
-  padding: 4px 6px;
-  background: var(--bg);
-  font-size: 22px;
+  padding: 8px 6px;
+  border-radius: 3px;
+  background: var(--paper);
+  box-shadow: 0 2px 8px rgba(17, 17, 17, 0.09);
+  font-size: 20px;
   line-height: 1.2;
   text-align: center;
   word-break: break-all;
+  transform: translate(-50%, -50%) translate(var(--dx, 0px), var(--dy, 0px)) scale(var(--s, 1));
+  transition: transform 250ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* 鈷藍底用疊一層再淡入，字用兩層交叉淡入：換人時只動 transform 和 opacity */
+.seat::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 250ms ease-out;
+}
+
+.seat-name {
+  position: relative;
+  display: block;
+  transition: opacity 250ms ease-out;
+}
+
+.seat-name-on {
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  color: #FFFFFF;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity 250ms ease-out;
 }
 
 .seat.is-current {
-  color: var(--accent);
-  font-weight: 700;
-  font-size: 28px;
+  z-index: 2;
+  --s: 1.3;
 }
 
-.seat.is-out .seat-name {
+.seat.is-current::before,
+.seat.is-current .seat-name-on {
+  opacity: 1;
+}
+
+.seat.is-current .seat-name-ink {
+  opacity: 0;
+}
+
+.seat.is-out {
+  background: #F2F2F2;
+  box-shadow: none;
+}
+
+.seat.is-out .seat-name-ink {
   color: var(--out);
   text-decoration: line-through;
   text-decoration-thickness: 2px;
+}
+
+.seat-stamp {
+  position: absolute;
+  right: -8px;
+  top: -12px;
+  z-index: 1;
+  background: rgba(250, 250, 247, 0.6);
 }
 
 .ring-center {
   position: absolute;
   left: 50%;
   top: 50%;
+  z-index: 1;
   transform: translate(-50%, -50%);
   text-align: center;
 }
@@ -1069,6 +1317,7 @@ summary:focus-visible,
 
 .speak-count {
   margin-top: 10px;
+  white-space: nowrap;
   font-size: 17px;
   color: var(--muted);
 }
@@ -1084,7 +1333,7 @@ summary:focus-visible,
   width: 100%;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
   margin-top: 28px;
 }
 
@@ -1092,20 +1341,27 @@ summary:focus-visible,
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+/* 紙片按鈕：按下去會被壓下（縮小、陰影變小） */
 .vote-btn {
+  position: relative;
   min-height: 88px;
   padding: 10px 12px;
-  border: 1.5px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg);
+  border: 0;
+  border-radius: 3px;
+  background: var(--paper);
+  box-shadow: 0 2px 10px rgba(17, 17, 17, 0.09);
   cursor: pointer;
+  transition: transform 90ms ease-out;
 }
 
-.vote-btn:active {
-  background: var(--tint);
+.vote-btn:active,
+.vote-btn.is-pressed {
+  transform: scale(0.96);
+  box-shadow: 0 1px 2px rgba(17, 17, 17, 0.12);
 }
 
 .vote-name {
+  position: relative;
   font-size: 26px;
   font-weight: 700;
   line-height: 1.25;
@@ -1113,9 +1369,12 @@ summary:focus-visible,
 }
 
 .vote-btn.is-toggle[aria-pressed="true"] {
-  border-color: var(--ink);
   background: var(--ink);
   color: #FFFFFF;
+}
+
+.vote-btn.is-toggle[aria-pressed="true"]::after {
+  display: none;
 }
 
 .stage.tie-speak .screen-title {
@@ -1149,49 +1408,123 @@ summary:focus-visible,
   color: var(--muted);
 }
 
-/* ---------- 出局揭曉（全站唯一的大動畫） ---------- */
+/* ---------- 出局揭曉：蓋印章 ---------- */
 
-.out-stage {
-  perspective: 1200px;
+/* 背景變暗：黑色 70% */
+.screen-eliminated {
+  position: relative;
+  isolation: isolate;
+}
+
+.screen-eliminated::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: rgba(17, 17, 17, 0.7);
+  animation: fade 200ms ease-out both;
+}
+
+.screen-eliminated .round-label {
+  color: #FFFFFF;
+}
+
+.screen-eliminated .menu-btn {
+  color: var(--out);
+}
+
+.screen-eliminated .menu-btn:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.out-shake.is-shaking {
+  animation: shake 120ms linear var(--impact, 630ms) both;
+}
+
+/* 名字紙條 */
+.out-slip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: min(360px, 80vw);
+  max-width: calc(100vw - 48px);
+  padding: 44px 48px 40px;
+  border-radius: 3px;
+  background: var(--paper);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+  animation: slip-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms both;
 }
 
 .out-name {
-  font-weight: 700;
-  line-height: 1.1;
-  word-break: break-all;
-  animation: out-name 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-
-.out-note {
-  margin-top: 28px;
-  padding: 20px 40px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--bg);
-  box-shadow: 0 2px 12px rgba(17, 17, 17, 0.06);
-  transform-origin: 50% 0;
-  animation: out-note 480ms cubic-bezier(0.2, 0.8, 0.2, 1) 450ms both;
-}
-
-.out-line {
+  position: relative;
+  z-index: 1;
   font-family: var(--font-card);
   font-weight: 700;
-  font-size: clamp(32px, 6vw, 52px);
+  line-height: 1.1;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.out-stamp span {
+  font-size: 1.08em;
+}
+
+.out-stamp {
+  position: relative;
+  z-index: 2;
+  width: 2.5em;
+  height: 2.5em;
+  margin-top: 22px;
+  gap: 0;
+  border-width: 0.11em;
+  font-size: clamp(40px, 6vw, 56px);
+  line-height: 0.98;
+  animation: stamp-drop 220ms cubic-bezier(0.3, 0, 0.3, 1) var(--drop-at, 480ms) both;
+}
+
+/* 打字機：紙條下方逐字出現 */
+.out-role {
+  min-height: 1.4em;
+  margin-top: 28px;
+  font-family: var(--font-card);
+  font-weight: 700;
+  font-size: clamp(30px, 5vw, 44px);
   line-height: 1.3;
+  color: #FFFFFF;
+}
+
+.out-role .ch {
+  animation: type-in 1ms linear both;
 }
 
 .out-actions .btn {
-  animation: appear 160ms ease-out 1200ms both;
+  animation: appear 160ms ease-out var(--btn-at, 900ms) both;
 }
 
-@keyframes out-name {
-  from { transform: scale(0.55); opacity: 0; }
-  to { transform: none; opacity: 1; }
+@keyframes slip-in {
+  from { opacity: 0; transform: translateY(24px) scale(0.96); }
+  to { opacity: 1; transform: none; }
 }
 
-@keyframes out-note {
-  from { transform: rotateX(-90deg); opacity: 0; }
-  to { transform: none; opacity: 1; }
+@keyframes stamp-drop {
+  0% { opacity: 0; transform: rotate(-6deg) scale(2.5); }
+  70% { opacity: 1; transform: rotate(-6deg) scale(0.94); }
+  86% { opacity: 1; transform: rotate(-6deg) scale(1.03); }
+  100% { opacity: 1; transform: rotate(-6deg) scale(1); }
+}
+
+@keyframes shake {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(3px, -2px); }
+  50% { transform: translate(-3px, 2px); }
+  75% { transform: translate(2px, 1px); }
+  100% { transform: translate(0, 0); }
+}
+
+@keyframes type-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes appear {
@@ -1248,42 +1581,56 @@ summary:focus-visible,
 }
 
 .result-title {
-  font-size: 64px;
+  font-family: var(--font-card);
+  font-size: 88px;
   font-weight: 700;
-  line-height: 1.15;
+  line-height: 1.1;
+  animation: rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
 .result-sub {
   margin-top: 8px;
   font-size: 20px;
   color: var(--muted);
+  animation: rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) 80ms both;
 }
 
 .result-words {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 16px;
   margin-top: 28px;
 }
 
+/* 兩張打開的紙條，依序從摺痕展開 */
 .result-word {
-  padding: 16px 18px 18px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  position: relative;
+  padding: 18px 18px 22px;
+  border-radius: 3px;
+  background: var(--paper);
+  box-shadow: 0 3px 12px rgba(17, 17, 17, 0.09);
+  animation: unfold 180ms cubic-bezier(0.2, 0.8, 0.2, 1) var(--at, 320ms) both;
+}
+
+.result-word .note-crease {
+  opacity: 0.35;
 }
 
 .result-word-label {
+  position: relative;
   font-size: 17px;
   color: var(--muted);
 }
 
 .result-word-text {
-  margin-top: 2px;
+  position: relative;
+  margin-top: 4px;
   font-family: var(--font-card);
   font-weight: 700;
-  font-size: 44px;
+  font-size: 48px;
   line-height: 1.2;
   word-break: break-all;
+  text-shadow: 0 0 0.5px rgba(17, 17, 17, 0.6);
 }
 
 .res-guess {
@@ -1313,9 +1660,18 @@ summary:focus-visible,
   vertical-align: middle;
 }
 
+.result-table tbody tr {
+  animation: fade 200ms ease-out var(--at, 760ms) both;
+}
+
 .res-name {
   font-weight: 700;
   word-break: break-all;
+}
+
+.res-name .stamp-mini {
+  margin-left: 10px;
+  vertical-align: 2px;
 }
 
 .res-status {
@@ -1331,6 +1687,16 @@ summary:focus-visible,
 .result-table tr:not(.is-win) .res-name,
 .result-table tr:not(.is-win) .res-role {
   font-weight: 400;
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes unfold {
+  from { -webkit-clip-path: inset(50% 0 50% 0); clip-path: inset(50% 0 50% 0); }
+  to { -webkit-clip-path: inset(0 0 0 0); clip-path: inset(0 0 0 0); }
 }
 
 .result-actions {
@@ -1353,18 +1719,32 @@ summary:focus-visible,
   inset: 0;
   z-index: 50;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  padding: 24px;
+  padding: 24px 24px calc(28px + var(--safe-b));
   background: rgba(17, 17, 17, 0.4);
+  animation: fade 160ms ease-out both;
 }
 
+/* 確認視窗是一張紙條，從下方滑上來 */
 .dialog {
+  position: relative;
   width: min(480px, 100%);
-  padding: 28px 24px 20px;
-  border-radius: 18px;
-  background: var(--bg);
+  padding: 30px 24px 20px;
+  border-radius: 3px;
+  background: var(--paper);
+  box-shadow: 0 10px 40px rgba(17, 17, 17, 0.25);
   text-align: center;
+  animation: slide-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.dialog > * {
+  position: relative;
+}
+
+@keyframes slide-up {
+  from { transform: translateY(calc(100% + 40px)); }
+  to { transform: none; }
 }
 
 .dialog-title {
@@ -1389,6 +1769,11 @@ summary:focus-visible,
 
 .dialog-actions.stacked {
   grid-template-columns: 1fr;
+}
+
+.overlay.overlay-menu {
+  align-items: flex-start;
+  justify-content: flex-end;
 }
 
 .overlay-menu {
@@ -1524,11 +1909,7 @@ summary:focus-visible,
 
   .seat {
     font-size: 15px;
-    padding: 2px 4px;
-  }
-
-  .seat.is-current {
-    font-size: 18px;
+    padding: 6px 4px;
   }
 
   .speak-lead {
@@ -1537,6 +1918,10 @@ summary:focus-visible,
 
   .speak-timer {
     font-size: 26px;
+  }
+
+  .speak-count {
+    font-size: 14px;
   }
 
   .vote-grid,
@@ -1588,15 +1973,41 @@ summary:focus-visible,
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .fade-in,
-  .out-name,
-  .out-note,
-  .out-actions .btn {
-    animation: none;
-  }
+/* ---------- 設定頁：步進器數字上下滾動 ---------- */
 
-  .note.open .note-inner {
-    transition: none;
+.stepper-value {
+  overflow: hidden;
+}
+
+.stepper-num {
+  display: inline-block;
+}
+
+.stepper-num.roll-up {
+  animation: roll-up 150ms ease-out both;
+}
+
+.stepper-num.roll-down {
+  animation: roll-down 150ms ease-out both;
+}
+
+@keyframes roll-up {
+  from { opacity: 0; transform: translateY(60%); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes roll-down {
+  from { opacity: 0; transform: translateY(-60%); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- 減少動態：全部直接切換，紙條與印章的樣子保留 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }

@@ -1,14 +1,16 @@
 // DEALING 發詞：每位玩家依座位順序經歷「交接 → 看詞 → 遮蔽轉場」。
 //
 // 防偷看的硬性規定（不要隨便改）：
-// - 平民、臥底、白板的看詞畫面，在卡片翻開前完全一樣：同一個 DOM 結構、同樣的尺寸、文字、動畫時間。
+// - 平民、臥底、白板的看詞畫面，在卡片翻開前完全一樣：同一個 DOM 結構、同樣的尺寸、文字、紙紋、動畫時間。
 // - 卡片尺寸由 CSS 固定，不隨字數改變；詞的字級只影響卡片背面的文字。
+// - 卡片沒有 3D 翻轉：正面、背面是疊在同一位置的兩層，用 visibility 切換，背面用 clip-path 從摺痕展開。
 // - 手指放開、移出卡片、pointercancel、切到背景、視窗失焦 → 立刻蓋回（0ms）。
 // - 沒有按住看過，「看好了，傳給下一位」不會出現；按下後不能返回。
 // - 傳給下一位之前，先全黑 0.6 秒，避免下一個人看到殘影。
 
 import { h, topbar, nameStyle } from './dom.js';
 import { BLANK } from '../game.js';
+import { playSound } from '../audio.js';
 
 const BLACKOUT_MS = 600;
 
@@ -29,9 +31,16 @@ export function mount(root, ctx) {
       h('span', { class: 'deal-progress-text' }, `${seen} / ${n}`));
   }
 
+  function setDark(on) {
+    root.classList.toggle('is-dark', on);
+    if (on) document.documentElement.dataset.stage = 'dark';
+    else delete document.documentElement.dataset.stage;
+  }
+
   function render() {
     if (cleanupLook) { cleanupLook(); cleanupLook = null; }
     root.replaceChildren();
+    setDark(mode === 'handoff' && game().dealing.index < game().players.length);
     if (mode === 'black') {
       root.append(h('div', { class: 'blackout', 'aria-hidden': 'true' }));
       return;
@@ -46,18 +55,22 @@ export function mount(root, ctx) {
     else renderLook(g, i);
   }
 
-  // (a) 交接畫面
+  // (a) 交接畫面：全黑舞台，名字由模糊到清楚、字距由寬收攏
   function renderHandoff(g, i) {
     const name = g.players[i].name;
+    const chars = Array.from(name);
+    const mid = (chars.length - 1) / 2;
+    const nameEl = h('p', { class: 'handoff-name', style: nameStyle(name, 180, 40, '(min(100vw, 760px) - 48px)') },
+      chars.map((c, k) => h('span', { class: 'ch', style: { '--spread': `${(k - mid) * 0.35}em` } }, c)));
     root.append(
       topbar(ctx, progress(g)),
       h('div', { class: 'stage handoff' },
         h('p', { class: 'handoff-lead' }, '把平板交給'),
-        h('p', { class: 'handoff-name', style: nameStyle(name, 88, 40, '(min(100vw, 720px) - 48px)') }, name)),
+        nameEl),
       h('div', { class: 'actions' },
         h('button', {
           type: 'button',
-          class: 'btn btn-primary btn-block',
+          class: 'btn btn-light btn-block',
           onClick: () => { mode = 'look'; render(); },
         }, `我是 ${name}`)));
   }
@@ -69,18 +82,21 @@ export function mount(root, ctx) {
     const word = isBlank ? '你是白板' : g.words[player.role];
 
     const wordEl = h('p', { class: 'note-word' }, word);
-    const back = h('div', { class: 'note-face note-back', 'aria-hidden': 'true' },
+    const back = h('div', { class: `note-face note-back paper-grain${isBlank ? ' is-blank' : ''}`, 'aria-hidden': 'true' },
+      h('span', { class: 'note-crease', 'aria-hidden': 'true' }),
       h('div', { class: 'note-content' },
         wordEl,
         isBlank ? h('p', { class: 'note-sub' }, '你沒有詞，聽別人怎麼說，混進去') : null));
     const front = h('div', { class: 'note-face note-front' },
-      h('div', { class: 'note-content' }, h('p', { class: 'note-hint' }, '按住看詞')));
+      h('span', { class: 'note-crease', 'aria-hidden': 'true' }),
+      h('p', { class: 'note-hint' }, '按住看詞'));
+    const seal = h('div', { class: 'note-seal', 'aria-hidden': 'true' }, '祕');
     const card = h('div', {
       class: 'note',
       role: 'button',
       tabindex: '0',
       'aria-label': '按住看詞',
-    }, h('div', { class: 'note-inner' }, front, back));
+    }, h('div', { class: 'note-paper paper-grain', 'aria-hidden': 'true' }), front, back, seal);
 
     const passBtn = h('button', {
       type: 'button',
@@ -95,7 +111,9 @@ export function mount(root, ctx) {
     let keyHeld = false;
 
     const open = () => {
+      if (card.classList.contains('open')) return;
       card.classList.add('open');
+      if (ctx.soundOn()) playSound('unfold');
       back.removeAttribute('aria-hidden');
       if (!canPass) {
         canPass = true;
@@ -165,7 +183,7 @@ export function mount(root, ctx) {
       h('div', { class: 'stage look' }, card),
       passWrap);
 
-    const fit = () => fitWord(wordEl, card);
+    const fit = () => fitWord(wordEl, card, isBlank ? 0.6 : 1);
     fit();
     if (document.fonts && document.fonts.load) {
       document.fonts.load(`700 100px "LXGW WenKai TC"`, word).then(fit, () => {});
@@ -207,12 +225,13 @@ export function mount(root, ctx) {
     destroy() {
       clearTimeout(blackTimer);
       if (cleanupLook) cleanupLook();
+      setDark(false);
     },
   };
 }
 
 /** 卡片尺寸固定；詞的字級依卡片內寬自動縮到一行放得下。 */
-export function fitWord(wordEl, card) {
+export function fitWord(wordEl, card, scale = 1) {
   const content = wordEl.parentElement;
   const avail = content.clientWidth;
   if (!avail) return;
@@ -222,7 +241,7 @@ export function fitWord(wordEl, card) {
   document.body.append(probe);
   const w = probe.getBoundingClientRect().width;
   probe.remove();
-  const max = Math.round(card.clientWidth * 0.22);
+  const max = Math.round(card.clientWidth * 0.22 * scale);
   const size = w > 0 ? Math.min(max, Math.floor((100 * avail) / w)) : max;
   wordEl.style.fontSize = `${size}px`;
 }

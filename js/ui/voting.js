@@ -11,8 +11,11 @@ export function mount(root, ctx) {
     const grid = h('div', { class: `vote-grid${list.length <= 4 ? ' few' : ''}` }, list.map((p) => h('button', {
       type: 'button',
       class: 'vote-btn',
-      onClick: async () => {
+      onClick: async (e) => {
+        const btn = e.currentTarget;
+        btn.classList.add('is-pressed'); // 紙片壓下去，確認視窗從下方滑上來
         const ok = await confirm({ title: `確定是 ${p.name} 出局？`, ok: '確定', cancel: '重選' });
+        btn.classList.remove('is-pressed');
         if (ok && ctx.store.get().screen === 'VOTING') ctx.actions.confirmOut(p.id);
       },
     }, h('span', { class: 'vote-name' }, p.name))));

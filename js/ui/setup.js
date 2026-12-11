@@ -7,6 +7,9 @@ import {
 } from '../game.js';
 import { CATEGORIES, poolProblem } from '../words.js';
 import { cleanWord, CUSTOM_WORD_MAX } from '../settings.js';
+import { initAudio } from '../audio.js';
+
+const CURTAIN_MS = 180;
 
 const HOWTO = [
   '大多數人拿到同一個詞，是平民。少數人拿到相似但不同的詞，是臥底。白板沒有詞。',
@@ -19,7 +22,8 @@ const HOWTO = [
 ];
 
 function stepper({ label, value, min, max, onChange, big = false, unit = '' }) {
-  const num = h('span', { class: 'stepper-value', 'aria-live': 'polite' });
+  const numText = h('span', { class: 'stepper-num' });
+  const num = h('span', { class: 'stepper-value', 'aria-live': 'polite' }, numText);
   const minus = h('button', { type: 'button', class: 'stepper-btn', 'aria-label': `${label}減一` }, '−');
   const plus = h('button', { type: 'button', class: 'stepper-btn', 'aria-label': `${label}加一` }, '＋');
   const el = h('div', { class: `stepper${big ? ' stepper-big' : ''}`, role: 'group', 'aria-label': label },
@@ -27,8 +31,16 @@ function stepper({ label, value, min, max, onChange, big = false, unit = '' }) {
   let cur = value;
   let lo = min;
   let hi = max;
+  let shown = value;
   const paint = () => {
-    num.textContent = unit ? `${cur} ${unit}` : String(cur);
+    // 數字變了就上下滾一下（150ms）：變大從下面滾上來，變小從上面滾下來
+    if (cur !== shown) {
+      numText.classList.remove('roll-up', 'roll-down');
+      void numText.offsetWidth;
+      numText.classList.add(cur > shown ? 'roll-up' : 'roll-down');
+      shown = cur;
+    }
+    numText.textContent = unit ? `${cur} ${unit}` : String(cur);
     minus.disabled = cur <= lo;
     plus.disabled = cur >= hi;
   };
@@ -398,6 +410,7 @@ export function mount(root, ctx) {
 
   // ---------- 開始 ----------
   const reason = h('p', { class: 'start-reason', 'aria-live': 'polite' });
+  let starting = false;
   const startBtn = h('button', {
     type: 'button',
     class: 'btn btn-primary btn-block',
@@ -410,7 +423,22 @@ export function mount(root, ctx) {
       });
       save();
       if (!check().ok) { refresh(); return; }
-      ctx.start();
+      if (starting) return;
+      starting = true;
+      initAudio(); // iOS 要在點擊當下初始化聲音
+      // 先落下全黑舞台，再進第一個交接畫面
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (reduced) { ctx.start(); return; }
+      document.body.append(h('div', { class: 'curtain', 'aria-hidden': 'true' }));
+      document.documentElement.dataset.stage = 'dark';
+      setTimeout(() => {
+        document.querySelectorAll('.curtain').forEach((c) => c.remove());
+        ctx.start();
+        if (ctx.store.get().screen === 'SETUP') {
+          starting = false;
+          delete document.documentElement.dataset.stage;
+        }
+      }, CURTAIN_MS);
     },
   }, '開始');
 

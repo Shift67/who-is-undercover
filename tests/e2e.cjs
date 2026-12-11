@@ -96,7 +96,7 @@ async function dealAll(page, onLook) {
   for (;;) {
     await page.waitForSelector('.handoff-name, .done-title');
     if (await page.locator('.done-title').count()) break;
-    await page.locator('.actions .btn-primary').click(); // 我是 ○○○
+    await page.locator('.actions :is(.btn-primary, .btn-light)').click(); // 我是 ○○○
     await page.waitForSelector('.note');
     if (onLook) await onLook(page);
     await holdCard(page);
@@ -110,7 +110,7 @@ async function dealAll(page, onLook) {
 
 async function describeAll(page) {
   for (;;) {
-    const btn = page.locator('.actions .btn-primary');
+    const btn = page.locator('.actions :is(.btn-primary, .btn-light)');
     const label = (await btn.textContent()).trim();
     await btn.click();
     if (label === '開始投票') break;
@@ -191,7 +191,7 @@ function namesWithRole(st, role) {
     await page.getByRole('button', { name: '送出' }).click();
     await page.waitForSelector('.screen-result');
     assert.equal((await page.locator('.result-title').textContent()).trim(), '白板勝');
-    const winners = await page.locator('tr.is-win .res-name').allTextContents();
+    const winners = await page.locator('tr.is-win .res-name-text').allTextContents();
     assert.deepEqual(winners, [blank], '只有那位白板贏');
     await page.context().close();
   });
@@ -257,8 +257,9 @@ function namesWithRole(st, role) {
         await page.waitForTimeout(1300);
         await shot(page, 'ipad-eliminated-reveal.png');
       }
-      const line = (await page.locator('.out-line').textContent()).trim();
-      assert.match(line, /^出局，他是(臥底|白板)$/);
+      const line = (await page.locator('.out-role').textContent()).trim();
+      assert.match(line, /^他是(臥底|白板)$/);
+      assert.equal((await page.locator('.out-stamp').textContent()).trim(), '出局');
       await continueOut(page);
       await page.waitForSelector('.screen-describing, .screen-result');
     }
@@ -437,7 +438,7 @@ function namesWithRole(st, role) {
           frontText: card.querySelector('.note-front').textContent,
           cls: card.className,
           pass: getComputedStyle(document.querySelector('.pass-wrap')).visibility,
-          inner: getComputedStyle(card.querySelector('.note-inner')).transitionDuration,
+          back: getComputedStyle(card.querySelector('.note-back')).transitionDuration,
         };
       });
       (shots[role] ||= []).push({ buf, dom });
@@ -467,9 +468,9 @@ function namesWithRole(st, role) {
       const box = await p.locator('.note').boundingBox();
       await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await p.mouse.down();
-      const open = await p.evaluate(() => getComputedStyle(document.querySelector('.note-inner')).transitionDuration);
+      const open = await p.evaluate(() => getComputedStyle(document.querySelector('.note-back')).transitionDuration.split(',')[0].trim());
       await p.mouse.up();
-      const close = await p.evaluate(() => getComputedStyle(document.querySelector('.note-inner')).transitionDuration);
+      const close = await p.evaluate(() => getComputedStyle(document.querySelector('.note-back')).transitionDuration);
       const size = await p.evaluate(() => { const r = document.querySelector('.note').getBoundingClientRect(); return [r.width, r.height]; });
       (timings[role] ||= []).push({ open, close, size });
     });
@@ -486,7 +487,7 @@ function namesWithRole(st, role) {
     const page = await newPage(browser);
     await seed(page, settings(4, 1, 0));
     await startFromSetup(page);
-    await page.locator('.actions .btn-primary').click();
+    await page.locator('.actions :is(.btn-primary, .btn-light)').click();
     await page.waitForSelector('.note');
     const pass = page.locator('.pass-wrap .btn');
     assert.equal(await pass.isDisabled(), true);
@@ -503,13 +504,19 @@ function namesWithRole(st, role) {
     const page = await newPage(browser);
     await seed(page, settings(4, 1, 0));
     await startFromSetup(page);
-    await page.locator('.actions .btn-primary').click();
+    await page.locator('.actions :is(.btn-primary, .btn-light)').click();
     const card = page.locator('.note');
     const box = await card.boundingBox();
     const cx = box.x + box.width / 2;
     const cy = box.y + box.height / 2;
     const isOpen = () => page.evaluate(() => document.querySelector('.note').classList.contains('open'));
-    const transform = () => page.evaluate(() => getComputedStyle(document.querySelector('.note-inner')).transform);
+    const closedNow = () => page.evaluate(() => {
+      const c = document.querySelector('.note');
+      const back = getComputedStyle(c.querySelector('.note-back'));
+      const front = getComputedStyle(c.querySelector('.note-front'));
+      const seal = getComputedStyle(c.querySelector('.note-seal'));
+      return [back.visibility, back.transitionDuration, front.visibility, seal.visibility, seal.opacity, seal.transform].join('|');
+    });
     // 滑鼠：放開
     await page.mouse.move(cx, cy);
     await page.mouse.down();
@@ -518,7 +525,7 @@ function namesWithRole(st, role) {
     await shot(page, 'ipad-look-open.png');
     await page.mouse.up();
     assert.equal(await isOpen(), false);
-    assert.equal(await transform(), 'none', '蓋回不能有動畫');
+    assert.equal(await closedNow(), 'hidden|0s|visible|visible|1|none', '蓋回不能有動畫：背面立刻藏起來、封口立刻出現');
     // 滑鼠：移出卡片
     await page.mouse.down();
     assert.equal(await isOpen(), true);
@@ -557,7 +564,7 @@ function namesWithRole(st, role) {
     const page = await newPage(browser);
     await seed(page, settings(4, 1, 0));
     await startFromSetup(page);
-    await page.locator('.actions .btn-primary').click();
+    await page.locator('.actions :is(.btn-primary, .btn-light)').click();
     const box = await page.locator('.note').boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -586,13 +593,13 @@ function namesWithRole(st, role) {
     await seed(page, settings(5, 1, 1));
     await startFromSetup(page);
     // 第 1 位看完傳出去
-    await page.locator('.actions .btn-primary').click();
+    await page.locator('.actions :is(.btn-primary, .btn-light)').click();
     await holdCard(page);
     await page.getByRole('button', { name: '看好了，傳給下一位' }).click();
     await page.waitForSelector('.handoff-name');
     // 第 2 位看了詞，還沒按「看好了」就重新整理
     assert.equal((await page.locator('.handoff-name').textContent()).trim(), '阿華');
-    await page.locator('.actions .btn-primary').click();
+    await page.locator('.actions :is(.btn-primary, .btn-light)').click();
     await holdCard(page);
     await page.reload();
     await page.waitForSelector('.screen-resume');
@@ -619,7 +626,7 @@ function namesWithRole(st, role) {
     const page = await newPage(browser);
     await seed(page, settings(4, 1, 0));
     await startFromSetup(page);
-    await page.locator('.actions .btn-primary').click();
+    await page.locator('.actions :is(.btn-primary, .btn-light)').click();
     const css = await page.evaluate(() => {
       const c = getComputedStyle(document.querySelector('.note'));
       const b = getComputedStyle(document.body);
@@ -659,7 +666,7 @@ function namesWithRole(st, role) {
       assert.equal(await overflow(), 0, '設定頁不能有橫向捲軸');
       await startFromSetup(page);
       await shot(page, `${label}-handoff.png`);
-      await page.locator('.actions .btn-primary').click();
+      await page.locator('.actions :is(.btn-primary, .btn-light)').click();
       await shot(page, `${label}-look.png`);
       const card = await page.locator('.note').boundingBox();
       const btnBox = await page.locator('.pass-wrap .btn').boundingBox();
@@ -815,6 +822,177 @@ function namesWithRole(st, role) {
     await startFromSetup(page);
     const st = await state(page);
     assert.deepEqual([st.game.words.civilian, st.game.words.undercover].sort(), ['早午餐店', '早餐店'].sort());
+    await page.context().close();
+  });
+
+  await check('交接畫面是全黑舞台，名字用 LXGW 文楷、iPad 上至少 120px', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    await startFromSetup(page);
+    await page.waitForSelector('.handoff-name');
+    await settle(page);
+    const st = await page.evaluate(() => {
+      const scr = getComputedStyle(document.querySelector('.screen-dealing'));
+      const name = getComputedStyle(document.querySelector('.handoff-name'));
+      const btn = getComputedStyle(document.querySelector('.actions .btn-light'));
+      return { bg: scr.backgroundColor, color: scr.color, size: parseFloat(name.fontSize), font: name.fontFamily, btnBg: btn.backgroundColor, btnColor: btn.color,
+        oneLine: document.querySelector('.handoff-name').getBoundingClientRect().height < parseFloat(name.fontSize) * 1.5 };
+    });
+    assert.equal(st.bg, 'rgb(17, 17, 17)');
+    assert.equal(st.color, 'rgb(255, 255, 255)');
+    assert.ok(st.size >= 120, `名字至少 120px，現在 ${st.size}`);
+    assert.match(st.font, /LXGW WenKai TC/);
+    assert.equal(st.btnBg, 'rgb(255, 255, 255)');
+    assert.equal(st.btnColor, 'rgb(17, 17, 17)');
+    assert.ok(st.oneLine, '名字保持一行');
+    // 看詞畫面回到白色桌面，和交接畫面明顯不同
+    await page.locator('.actions .btn-light').click();
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.screen-dealing')).backgroundColor), 'rgba(0, 0, 0, 0)');
+    await page.context().close();
+  });
+
+  await check('紙條：蓋著時有摺痕、封口「祕」，打開時三層都不會同時出現字', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    await startFromSetup(page);
+    await dealAll(page, async (p) => {
+      const r = await p.evaluate(() => {
+        const c = document.querySelector('.note');
+        const vis = (s) => getComputedStyle(c.querySelector(s)).visibility;
+        const closed = [vis('.note-front'), vis('.note-back'), vis('.note-seal'), c.querySelector('.note-seal').textContent];
+        return { closed, paperText: c.querySelector('.note-paper').textContent };
+      });
+      assert.deepEqual(r.closed, ['visible', 'hidden', 'visible', '祕']);
+      assert.equal(r.paperText, '', '紙本身不能有任何字');
+      const box = await p.locator('.note').boundingBox();
+      await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await p.mouse.down();
+      await p.waitForTimeout(260);
+      const open = await p.evaluate(() => {
+        const c = document.querySelector('.note');
+        const vis = (s) => getComputedStyle(c.querySelector(s)).visibility;
+        // 打開時，畫面上看得到的字只有背面那一層
+        const seen = [...c.querySelectorAll('p')].filter((el) => getComputedStyle(el).visibility === 'visible').map((el) => el.className);
+        return { front: vis('.note-front'), back: vis('.note-back'), seal: vis('.note-seal'), clip: getComputedStyle(c.querySelector('.note-back')).clipPath, seen };
+      });
+      assert.equal(open.front, 'hidden');
+      assert.equal(open.back, 'visible');
+      assert.equal(open.seal, 'hidden');
+      assert.match(open.clip, /^inset\(0(px)?\)$/);
+      assert.ok(open.seen.every((c) => c === 'note-word' || c === 'note-sub'), `打開時只能看到詞：${open.seen}`);
+      await p.mouse.up();
+    });
+    await page.context().close();
+  });
+
+  await check('出局印章：落下、回彈、震動、斑駁；公開身分時逐字打出', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1, { reveal: true }));
+    await startFromSetup(page);
+    await dealAll(page);
+    await describeAll(page);
+    const st = await state(page);
+    await vote(page, namesWithRole(st, 'civilian')[0]);
+    const r = await page.evaluate(() => {
+      const stamp = document.querySelector('.out-stamp');
+      const cs = getComputedStyle(stamp);
+      const kf = [...document.styleSheets].flatMap((s) => [...s.cssRules]).find((x) => x.name === 'stamp-drop');
+      const frames = [...kf.cssRules].map((f) => [f.keyText, f.style.transform, f.style.opacity]);
+      return {
+        name: cs.animationName, dur: cs.animationDuration, mask: cs.webkitMaskImage || cs.maskImage, color: cs.color,
+        frames, shake: getComputedStyle(document.querySelector('.out-shake')).animationName,
+        shakeDur: getComputedStyle(document.querySelector('.out-shake')).animationDuration,
+        dim: getComputedStyle(document.querySelector('.screen-eliminated'), '::before').backgroundColor,
+        chars: [...document.querySelectorAll('.out-role .ch')].map((c) => c.style.animationDelay),
+      };
+    });
+    assert.equal(r.name, 'stamp-drop');
+    assert.equal(r.dur, '0.22s');
+    assert.match(r.mask, /stamp-mask\.png/);
+    assert.equal(r.color, 'rgb(224, 54, 44)');
+    assert.match(r.frames[0][1], /scale\(2\.5\)/);
+    assert.equal(r.frames[0][2], '0');
+    assert.ok(r.frames.some((f) => /scale\(1\.0\d\)/.test(f[1])), '要有回彈');
+    assert.ok(r.frames.every((f) => /rotate\(-6deg\)/.test(f[1])), '印章微微旋轉 -6 度');
+    assert.equal(r.shake, 'shake');
+    assert.equal(r.shakeDur, '0.12s');
+    assert.equal(r.dim, 'rgba(17, 17, 17, 0.7)');
+    assert.equal(r.chars.length, 4, '他是平民：逐字 4 個');
+    assert.ok(parseInt(r.chars[0], 10) >= 480 + 220 + 300, '印章落下 300ms 後才開始打字');
+    // 繼續按鈕要等全部結束才出現
+    const early = await page.evaluate(() => getComputedStyle(document.querySelector('.out-actions .btn')).visibility);
+    assert.equal(early, 'hidden');
+    await page.waitForTimeout(1700);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.out-actions .btn')).visibility), 'visible');
+    await shot(page, 'ipad-stamp.png');
+    await page.context().close();
+  });
+
+  await check('結算：紙條依序展開、名單逐行淡入、出局的人有小印章、沒有彩帶煙火', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await startFromSetup(page);
+    await dealAll(page);
+    await describeAll(page);
+    const st = await state(page);
+    await vote(page, namesWithRole(st, 'undercover')[0]);
+    await continueOut(page);
+    await page.waitForSelector('.screen-result');
+    const r = await page.evaluate(() => {
+      const words = [...document.querySelectorAll('.result-word')].map((w) => [getComputedStyle(w).animationName, getComputedStyle(w).animationDelay]);
+      const rows = [...document.querySelectorAll('.result-table tbody tr')].map((t) => getComputedStyle(t).animationDelay);
+      return {
+        title: getComputedStyle(document.querySelector('.result-title')).fontFamily,
+        words, rows,
+        stamps: document.querySelectorAll('.result-table .stamp-mini').length,
+        extra: document.querySelectorAll('canvas, svg, img').length,
+      };
+    });
+    assert.match(r.title, /LXGW WenKai TC/);
+    assert.deepEqual(r.words.map((w) => w[0]), ['unfold', 'unfold']);
+    assert.ok(parseFloat(r.words[1][1]) > parseFloat(r.words[0][1]), '兩張紙條依序展開');
+    for (let i = 1; i < r.rows.length; i++) assert.equal(Math.round((parseFloat(r.rows[i]) - parseFloat(r.rows[i - 1])) * 1000), 40);
+    assert.equal(r.stamps, 1);
+    assert.equal(r.extra, 0, '沒有彩帶、煙火、星星');
+    await page.context().close();
+  });
+
+  await check('減少動態（prefers-reduced-motion）開啟時：直接切換、不會壞', async () => {
+    const page = await newPage(browser, IPAD, { reducedMotion: 'reduce' });
+    await seed(page, settings(4, 1, 0, { reveal: true }));
+    await startFromSetup(page);
+    await page.locator('.actions .btn-light').click();
+    const box = await page.locator('.note').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    const opened = await page.evaluate(() => {
+      const b = getComputedStyle(document.querySelector('.note-back'));
+      return [b.visibility, b.clipPath, b.transitionDuration];
+    });
+    assert.deepEqual(opened.slice(0, 1), ['visible']);
+    assert.match(opened[1], /^inset\(0(px)?\)$/, '不用等動畫，立刻完全打開');
+    await page.mouse.up();
+    await page.getByRole('button', { name: '看好了，傳給下一位' }).click();
+    await page.waitForSelector('.blackout', { state: 'detached' });
+    await dealAll(page);
+    await describeAll(page);
+    const st = await state(page);
+    await vote(page, namesWithRole(st, 'undercover')[0]);
+    const r = await page.evaluate(() => ({
+      btn: getComputedStyle(document.querySelector('.out-actions .btn')).visibility,
+      stampAnim: getComputedStyle(document.querySelector('.out-stamp')).animationName,
+      stampTf: getComputedStyle(document.querySelector('.out-stamp')).transform,
+      mask: getComputedStyle(document.querySelector('.out-stamp')).webkitMaskImage,
+      role: [...document.querySelectorAll('.out-role .ch')].map((c) => getComputedStyle(c).opacity).join(''),
+    }));
+    assert.equal(r.btn, 'visible', '繼續按鈕立刻出現');
+    assert.equal(r.stampAnim, 'none');
+    assert.notEqual(r.stampTf, 'none', '印章的靜態樣子（旋轉）保留');
+    assert.match(r.mask, /stamp-mask/);
+    assert.equal(r.role, '1111');
+    await page.getByRole('button', { name: '繼續' }).click();
+    await page.waitForSelector('.screen-result');
+    assert.deepEqual(page.errors, []);
     await page.context().close();
   });
 

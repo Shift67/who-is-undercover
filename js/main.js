@@ -113,7 +113,9 @@ function render(force = false) {
     return;
   }
   current?.view?.destroy?.();
-  const el = h('main', { class: `screen screen-${s.screen.toLowerCase()} fade-in` });
+  // 發詞畫面自己有進場（全黑舞台），不再整頁淡入，免得白底閃一下
+  const fade = s.screen === 'DEALING' ? '' : ' fade-in';
+  const el = h('main', { class: `screen screen-${s.screen.toLowerCase()}${fade}` });
   root.replaceChildren(el);
   window.scrollTo(0, 0);
   const view = View.mount(el, ctx, s) || {};

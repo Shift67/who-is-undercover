@@ -1,4 +1,5 @@
-// RESULT 結算：勝方、兩個詞、所有人的身分與出局輪數。「同一批人再來一局」一次點擊就進發詞。
+// RESULT 結算：勝方、兩張打開的紙條、所有人的身分與出局輪數（出局的人有小印章）。
+// 沒有彩帶、煙火、星星。「同一批人再來一局」一次點擊就進發詞。
 
 import { h } from './dom.js';
 import { ROLE_LABEL, BLANK, CIVILIAN, UNDERCOVER, isWinner } from '../game.js';
@@ -18,10 +19,13 @@ export function mount(root, ctx) {
   else if (r.winner === UNDERCOVER) sub = g.counts.blank > 0 ? '臥底和白板一起贏' : '';
   else if (r.winner === 'ended') sub = '沒有分出勝負，答案如下';
 
-  const rows = g.players.map((p) => {
+  // 進場：勝方字 → 兩張紙條依序展開 → 名單一行一行淡入（每行間隔 40ms）
+  const ROWS_AT = 760;
+  const rows = g.players.map((p, i) => {
     const win = isWinner(p, r);
-    return h('tr', { class: win ? 'is-win' : '' },
-      h('td', { class: 'res-name' }, p.name),
+    return h('tr', { class: win ? 'is-win' : '', style: { '--at': `${ROWS_AT + i * 40}ms` } },
+      h('td', { class: 'res-name' }, h('span', { class: 'res-name-text' }, p.name),
+        p.alive ? null : h('span', { class: 'stamp stamp-mini', 'aria-hidden': 'true' }, '出局')),
       h('td', { class: 'res-role' }, ROLE_LABEL[p.role]),
       h('td', { class: 'res-status' }, p.alive ? '存活' : `第 ${p.outRound} 輪出局`),
       h('td', { class: 'res-win' }, win ? '贏' : ''));
@@ -38,10 +42,12 @@ export function mount(root, ctx) {
       h('h1', { class: 'result-title' }, TITLE[r.winner] || '結算'),
       sub ? h('p', { class: 'result-sub' }, sub) : null,
       h('div', { class: 'result-words' },
-        h('div', { class: 'result-word' },
+        h('div', { class: 'result-word paper-grain', style: { '--at': '320ms' } },
+          h('span', { class: 'note-crease', 'aria-hidden': 'true' }),
           h('p', { class: 'result-word-label' }, '平民'),
           h('p', { class: 'result-word-text' }, g.words.civilian)),
-        h('div', { class: 'result-word' },
+        h('div', { class: 'result-word paper-grain', style: { '--at': '520ms' } },
+          h('span', { class: 'note-crease', 'aria-hidden': 'true' }),
           h('p', { class: 'result-word-label' }, '臥底'),
           h('p', { class: 'result-word-text' }, g.words.undercover))),
       guessNote,

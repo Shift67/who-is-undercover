@@ -38,21 +38,52 @@ function tone(freq, at, dur, { type = 'sine', gain = 0.18, slideTo = null } = {}
   osc.stop(t0 + dur + 0.02);
 }
 
+// 短促的沙沙聲：白噪音經過高通濾波
+function rustle(at, dur, { gain = 0.16, cutoff = 2400 } = {}) {
+  const t0 = ac.currentTime + at;
+  const len = Math.max(1, Math.floor(ac.sampleRate * dur));
+  const buf = ac.createBuffer(1, len, ac.sampleRate);
+  const data = buf.getChannelData(0);
+  let x = 2463534242; // 固定種子的 xorshift，只用來產生雜訊，和發身分無關
+  for (let i = 0; i < len; i++) {
+    x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+    data[i] = ((x >>> 0) / 4294967296) * 2 - 1;
+  }
+  const src = ac.createBufferSource();
+  src.buffer = buf;
+  const hp = ac.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = cutoff;
+  const g = ac.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(gain, t0 + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(hp);
+  hp.connect(g);
+  g.connect(ac.destination);
+  src.start(t0);
+  src.stop(t0 + dur + 0.02);
+}
+
 const SOUNDS = {
   // 計時到：兩聲短促的高音
   timeup() {
     tone(880, 0, 0.14, { type: 'triangle' });
     tone(880, 0.2, 0.14, { type: 'triangle' });
   },
-  // 出局揭曉：一聲往下滑的低音
-  reveal() {
-    tone(330, 0, 0.42, { type: 'sine', gain: 0.22, slideTo: 196 });
+  // 紙條展開：80ms 的沙沙聲
+  unfold() {
+    rustle(0, 0.08);
   },
-  // 結算：三個音往上
+  // 印章蓋下：低沉的「咚」，150ms 快速衰減
+  stamp() {
+    tone(110, 0, 0.15, { type: 'sine', gain: 0.5, slideTo: 62 });
+    rustle(0, 0.03, { gain: 0.05, cutoff: 900 });
+  },
+  // 結算：兩個音往上
   result() {
-    tone(523.25, 0, 0.16, { type: 'triangle' });
-    tone(659.25, 0.14, 0.16, { type: 'triangle' });
-    tone(783.99, 0.28, 0.3, { type: 'triangle' });
+    tone(523.25, 0, 0.18, { type: 'sine', gain: 0.2 });
+    tone(783.99, 0.16, 0.38, { type: 'sine', gain: 0.2 });
   },
 };
 

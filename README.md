@@ -51,6 +51,7 @@ python3 -m http.server 8765
 node tests/game.test.js      # 遊戲邏輯與狀態機單元測試（整局模擬）
 node scripts/check-words.js  # 詞庫自檢
 node scripts/check-text.js   # 全文搜尋簡體字、大陸用語、emoji
+node scripts/check-style.js  # 沒有 3D 變形、漸層只有摺痕、印章紅只在印章、只有兩種字體
 ```
 
 端對端驗收測試（需要 Playwright 與 Chromium，先開好上面的本機伺服器）：
@@ -80,6 +81,8 @@ js/ui/*.js             每個畫面一個檔案
 data/words.json        詞庫
 fonts/                 霞鶩文楷 TC Bold、Noto Sans TC 的子集（SIL OFL 授權）
 icons/                 主畫面圖示
+img/paper-noise.png    紙紋（固定的一張，不是每次隨機）
+img/stamp-mask.png     印章的印泥斑駁遮罩
 scripts/               詞庫與全文檢查、字型子集產生程式
 tests/                 單元測試與端對端測試
 ```

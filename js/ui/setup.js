@@ -428,17 +428,19 @@ export function mount(root, ctx) {
       initAudio(); // iOS 要在點擊當下初始化聲音
       // 先落下全黑舞台，再進第一個交接畫面
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      if (reduced) { ctx.start(); return; }
-      document.body.append(h('div', { class: 'curtain', 'aria-hidden': 'true' }));
-      document.documentElement.dataset.stage = 'dark';
-      setTimeout(() => {
+      const minWait = new Promise((r) => setTimeout(r, reduced ? 0 : CURTAIN_MS));
+      if (!reduced) {
+        document.body.append(h('div', { class: 'curtain', 'aria-hidden': 'true' }));
+        document.documentElement.dataset.stage = 'dark';
+      }
+      Promise.all([minWait, ctx.texturesReady()]).then(() => {
         document.querySelectorAll('.curtain').forEach((c) => c.remove());
         ctx.start();
         if (ctx.store.get().screen === 'SETUP') {
           starting = false;
           delete document.documentElement.dataset.stage;
         }
-      }, CURTAIN_MS);
+      });
     },
   }, '開始');
 

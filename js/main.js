@@ -65,8 +65,22 @@ function pickWords() {
   return { civilian: r.civilian, undercover: r.undercover, pairId: r.pairId, category: r.category };
 }
 
+// 紙紋和印章遮罩：發詞前一定要先載好，否則第一個人的卡片可能少了紙紋，和後面的人看起來不一樣
+const TEXTURES = ['img/paper-noise.png', 'img/stamp-mask.png'];
+const texturesReady = Promise.all(TEXTURES.map((src) => {
+  try {
+    const img = new Image();
+    img.src = src;
+    return (img.decode ? img.decode() : Promise.resolve()).catch(() => {});
+  } catch {
+    return Promise.resolve();
+  }
+}));
+
 const ctx = {
   store,
+  /** 等紙紋載好（最多等 2 秒，離線或載不到就照常開始）。 */
+  texturesReady: () => Promise.race([texturesReady, new Promise((r) => setTimeout(r, 2000))]),
   actions,
   getSettings: () => settings,
   saveSettings: (s) => { settings = s; saveSettings(s); },

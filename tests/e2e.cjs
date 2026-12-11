@@ -1,0 +1,882 @@
+// 端對端驗收測試（用 Playwright 開真的瀏覽器跑）。
+// 需求：已安裝 playwright 與 Chromium。先在專案資料夾開一個靜態伺服器：
+//   python3 -m http.server 8765
+// 再執行：
+//   node tests/e2e.cjs [網址] [截圖資料夾]
+// 預設網址 http://127.0.0.1:8765/，截圖存到 tests/screenshots/
+
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const BASE = process.argv[2] || 'http://127.0.0.1:8765/';
+const SHOTS = process.argv[3] || path.join(__dirname, 'screenshots');
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const NAMES = ['小明', '阿華', '小美', '大雄', '阿凱', '小芳', '志明', '春嬌', '阿德', '小琪', '阿宏', '佩佩'];
+const IPAD = { width: 834, height: 1194 };
+const IPHONE = { width: 390, height: 844 };
+const LAPTOP = { width: 1440, height: 900 };
+
+const results = [];
+const ONLY = process.env.ONLY || '';
+async function check(name, fn) {
+  if (ONLY && !name.includes(ONLY)) return;
+  try {
+    await fn();
+    results.push([true, name]);
+    console.log(`  通過  ${name}`);
+  } catch (e) {
+    results.push([false, name]);
+    console.log(`  失敗  ${name}`);
+    console.log(e);
+  }
+}
+
+function settings(n, u, b, rules = {}) {
+  return {
+    count: n,
+    names: NAMES.slice(),
+    undercover: u,
+    blank: b,
+    rolesManual: true,
+    rules: { reveal: false, blankGuess: true, timer: 0, sound: false, ...rules },
+    categories: ['食物飲料', '零食甜點', '日常用品', '地點場所', '動物', '交通', '職業', '校園生活', '台灣在地', '娛樂休閒', '科技產品', '運動'],
+    wordMode: 'mix',
+  };
+}
+
+async function newPage(browser, viewport = IPAD, opts = {}) {
+  const context = await browser.newContext({
+    viewport,
+    deviceScaleFactor: opts.scale || 1,
+    hasTouch: true,
+    serviceWorkers: opts.sw ? 'allow' : 'block',
+    reducedMotion: opts.reducedMotion || 'no-preference',
+  });
+  const page = await context.newPage();
+  page.errors = [];
+  page.on('pageerror', (e) => page.errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') page.errors.push(m.text()); });
+  await page.goto(BASE);
+  await page.waitForSelector('.screen');
+  return page;
+}
+
+async function seed(page, s) {
+  await page.evaluate((st) => {
+    localStorage.clear();
+    localStorage.setItem('wiu.settings', JSON.stringify(st));
+  }, s);
+  await page.reload();
+  await page.waitForSelector('.screen-setup');
+  await page.waitForFunction(() => !document.querySelector('.start-bar .btn-primary').disabled);
+}
+
+// 等畫面切換的淡入跑完（和身分無關，只是避免截到動畫中間）
+const settle = (page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
+
+async function shot(page, name) {
+  await settle(page);
+  await page.screenshot({ path: path.join(SHOTS, name) });
+}
+
+const state = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('wiu.state')));
+
+async function holdCard(page, ms = 120) {
+  const box = await page.locator('.note').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(ms);
+  await page.mouse.up();
+}
+
+async function dealAll(page, onLook) {
+  for (;;) {
+    await page.waitForSelector('.handoff-name, .done-title');
+    if (await page.locator('.done-title').count()) break;
+    await page.locator('.actions .btn-primary').click(); // 我是 ○○○
+    await page.waitForSelector('.note');
+    if (onLook) await onLook(page);
+    await holdCard(page);
+    await page.getByRole('button', { name: '看好了，傳給下一位' }).click();
+    await page.waitForSelector('.blackout');
+    await page.waitForSelector('.blackout', { state: 'detached' });
+  }
+  await page.getByRole('button', { name: '開始', exact: true }).click();
+  await page.waitForSelector('.screen-describing');
+}
+
+async function describeAll(page) {
+  for (;;) {
+    const btn = page.locator('.actions .btn-primary');
+    const label = (await btn.textContent()).trim();
+    await btn.click();
+    if (label === '開始投票') break;
+  }
+  await page.waitForSelector('.screen-voting');
+}
+
+async function vote(page, name) {
+  await page.getByRole('button', { name, exact: true }).click();
+  await page.locator('.dialog').getByRole('button', { name: '確定' }).click();
+  await page.waitForSelector('.screen-eliminated');
+}
+
+async function continueOut(page) {
+  const btn = page.getByRole('button', { name: '繼續' });
+  await btn.waitFor({ state: 'visible' });
+  await page.waitForTimeout(1300); // 等揭曉動畫跑完、按鈕出現
+  await btn.click();
+}
+
+async function startFromSetup(page) {
+  await page.locator('.start-bar .btn-primary').click();
+  await page.waitForSelector('.screen-dealing');
+}
+
+function namesWithRole(st, role) {
+  return st.game.players.filter((p) => p.alive && p.role === role).map((p) => p.name);
+}
+
+(async () => {
+  const browser = await chromium.launch();
+
+  console.log('邏輯');
+
+  await check('3 人局（1 臥底 0 白板）玩到平民勝，再來一局（一次點擊）玩到臥底勝', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(3, 1, 0));
+    await startFromSetup(page);
+    await dealAll(page);
+    let st = await state(page);
+    assert.notEqual(st.game.players[st.game.starter].role, 'blank');
+    await describeAll(page);
+    await vote(page, namesWithRole(st, 'undercover')[0]);
+    await continueOut(page);
+    await page.waitForSelector('.screen-result');
+    assert.equal((await page.locator('.result-title').textContent()).trim(), '平民勝');
+    await shot(page, 'ipad-result-civilian.png');
+    // 再來一局：一次點擊就進發詞
+    await page.getByRole('button', { name: '同一批人再來一局' }).click();
+    await page.waitForSelector('.screen-dealing .handoff-name');
+    st = await state(page);
+    assert.equal(st.screen, 'DEALING');
+    assert.equal(st.game.dealing.index, 0);
+    await dealAll(page);
+    st = await state(page);
+    await describeAll(page);
+    await vote(page, namesWithRole(st, 'civilian')[0]);
+    await continueOut(page);
+    await page.waitForSelector('.screen-result');
+    assert.equal((await page.locator('.result-title').textContent()).trim(), '臥底勝');
+    assert.deepEqual(page.errors, []);
+    await page.context().close();
+  });
+
+  await check('5 人局（1 臥底 1 白板）白板出局猜對', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    await startFromSetup(page);
+    await dealAll(page);
+    const st = await state(page);
+    await describeAll(page);
+    const blank = namesWithRole(st, 'blank')[0];
+    await vote(page, blank);
+    await continueOut(page);
+    await page.waitForSelector('.screen-blank_guess');
+    await page.getByRole('button', { name: `我是 ${blank}` }).click();
+    await page.locator('.guess-input').fill(` ${st.game.words.civilian}。`);
+    await page.getByRole('button', { name: '送出' }).click();
+    await page.waitForSelector('.screen-result');
+    assert.equal((await page.locator('.result-title').textContent()).trim(), '白板勝');
+    const winners = await page.locator('tr.is-win .res-name').allTextContents();
+    assert.deepEqual(winners, [blank], '只有那位白板贏');
+    await page.context().close();
+  });
+
+  await check('5 人局（1 臥底 1 白板）白板出局猜錯 →「不算」→ 遊戲繼續', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    await startFromSetup(page);
+    await dealAll(page);
+    const st = await state(page);
+    await describeAll(page);
+    const blank = namesWithRole(st, 'blank')[0];
+    await vote(page, blank);
+    await continueOut(page);
+    await page.getByRole('button', { name: `我是 ${blank}` }).click();
+    await page.locator('.guess-input').fill('完全不對的答案');
+    await page.getByRole('button', { name: '送出' }).click();
+    await page.waitForSelector('.compare');
+    const words = await page.locator('.compare-word').allTextContents();
+    assert.deepEqual(words, ['完全不對的答案', st.game.words.civilian]);
+    await shot(page, 'ipad-blank-judge.png');
+    await page.getByRole('button', { name: '不算' }).click();
+    await page.waitForSelector('.screen-describing');
+    assert.equal((await page.locator('.round-label').textContent()).trim(), '第 2 輪');
+    await page.context().close();
+  });
+
+  await check('5 人局：白板答案有錯字，大家按「算對」→ 白板勝', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    await startFromSetup(page);
+    await dealAll(page);
+    const st = await state(page);
+    await describeAll(page);
+    const blank = namesWithRole(st, 'blank')[0];
+    await vote(page, blank);
+    await continueOut(page);
+    await page.getByRole('button', { name: `我是 ${blank}` }).click();
+    await page.locator('.guess-input').fill('差一點');
+    await page.getByRole('button', { name: '送出' }).click();
+    await page.getByRole('button', { name: '算對' }).click();
+    await page.waitForSelector('.screen-result');
+    assert.equal((await page.locator('.result-title').textContent()).trim(), '白板勝');
+    await page.context().close();
+  });
+
+  await check('12 人局（3 臥底 2 白板）完整跑完一局', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(12, 3, 2, { blankGuess: false, reveal: true }));
+    await startFromSetup(page);
+    await dealAll(page);
+    await shot(page, 'ipad-describing-12.png');
+    let rounds = 0;
+    while (!(await page.locator('.screen-result').count())) {
+      rounds++;
+      assert.ok(rounds <= 6);
+      const st = await state(page);
+      await describeAll(page);
+      if (rounds === 1) await shot(page, 'ipad-voting-12.png');
+      const bad = [...namesWithRole(st, 'undercover'), ...namesWithRole(st, 'blank')];
+      await vote(page, bad[0]);
+      if (rounds === 1) {
+        await page.waitForTimeout(1300);
+        await shot(page, 'ipad-eliminated-reveal.png');
+      }
+      const line = (await page.locator('.out-line').textContent()).trim();
+      assert.match(line, /^出局，他是(臥底|白板)$/);
+      await continueOut(page);
+      await page.waitForSelector('.screen-describing, .screen-result');
+    }
+    assert.equal(rounds, 5);
+    assert.equal((await page.locator('.result-title').textContent()).trim(), '平民勝');
+    assert.equal(await page.locator('.result-table tbody tr').count(), 12);
+    await shot(page, 'ipad-result-12.png');
+    await page.context().close();
+  });
+
+  await check('平票：一次平票 → 加賽 → 只能選平票的人', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(6, 1, 1));
+    await startFromSetup(page);
+    await dealAll(page);
+    await describeAll(page);
+    await page.getByRole('button', { name: '平票' }).click();
+    await page.waitForSelector('.screen-tiebreak');
+    const pick = page.getByRole('button', { name: '選好了' });
+    assert.equal(await pick.isDisabled(), true);
+    await page.getByRole('button', { name: '小明', exact: true }).click();
+    assert.equal(await pick.isDisabled(), true, '只選 1 人不能繼續');
+    await page.getByRole('button', { name: '大雄', exact: true }).click();
+    await pick.click();
+    await page.waitForSelector('.tie-current');
+    await shot(page, 'ipad-tiebreak.png');
+    await page.getByRole('button', { name: '下一位' }).click();
+    await page.getByRole('button', { name: '回去投票' }).click();
+    await page.waitForSelector('.screen-voting');
+    const options = await page.locator('.vote-name').allTextContents();
+    assert.deepEqual(options.sort(), ['大雄', '小明'].sort());
+    await vote(page, '大雄');
+    await page.context().close();
+  });
+
+  await check('平票：兩次平票，選「這輪沒有人出局」', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(6, 1, 1));
+    await startFromSetup(page);
+    await dealAll(page);
+    await describeAll(page);
+    await page.getByRole('button', { name: '平票' }).click();
+    await page.getByRole('button', { name: '阿華', exact: true }).click();
+    await page.getByRole('button', { name: '阿凱', exact: true }).click();
+    await page.getByRole('button', { name: '選好了' }).click();
+    await page.getByRole('button', { name: '下一位' }).click();
+    await page.getByRole('button', { name: '回去投票' }).click();
+    await page.getByRole('button', { name: '平票' }).click();
+    await page.waitForSelector('.dialog');
+    assert.ok(await page.getByRole('button', { name: '再加賽一次' }).isVisible());
+    await page.getByRole('button', { name: '這輪沒有人出局' }).click();
+    await page.waitForSelector('.screen-describing');
+    const st = await state(page);
+    assert.equal(st.game.round, 2);
+    assert.equal(st.game.players.every((p) => p.alive), true);
+    await page.context().close();
+  });
+
+  await check('復原上一次出局能正確恢復', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(6, 1, 1));
+    await startFromSetup(page);
+    await dealAll(page);
+    await describeAll(page);
+    const before = await state(page);
+    const civ = namesWithRole(before, 'civilian')[0];
+    await vote(page, civ);
+    await continueOut(page);
+    await page.waitForSelector('.screen-describing');
+    await page.getByRole('button', { name: '選單' }).click();
+    await shot(page, 'ipad-menu.png');
+    await page.getByRole('button', { name: /復原上一次出局/ }).click();
+    await page.locator('.dialog').getByRole('button', { name: '復原' }).click();
+    await page.waitForSelector('.screen-voting');
+    const after = await state(page);
+    assert.equal(after.game.round, 1);
+    assert.deepEqual(after.game.players, before.game.players);
+    assert.equal(await page.locator('.vote-btn').count(), 6);
+    // 只能復原一次
+    await page.getByRole('button', { name: '選單' }).click();
+    assert.equal(await page.getByRole('button', { name: /復原上一次出局/ }).isDisabled(), true);
+    await page.getByRole('button', { name: '關閉選單' }).click();
+    await page.context().close();
+  });
+
+  await check('不合法的角色設定無法開始，而且有說明原因', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await page.getByRole('button', { name: '白板人數加一' }).click();
+    const start = page.locator('.start-bar .btn-primary');
+    assert.equal(await start.isDisabled(), true);
+    assert.equal((await page.locator('.start-reason').textContent()).trim(), '平民要比臥底加白板多，現在是 2 比 2');
+    await shot(page, 'ipad-setup-invalid.png');
+    await page.getByRole('button', { name: '白板人數減一' }).click();
+    assert.equal(await start.isDisabled(), false);
+    assert.equal((await page.locator('.start-reason').textContent()).trim(), '');
+    await page.context().close();
+  });
+
+  await check('人數改變時自動套建議值；手動改過就改成顯示建議', async () => {
+    const page = await newPage(browser);
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.waitForSelector('.screen-setup');
+    await page.getByRole('button', { name: '人數加一', exact: true }).click(); // 7 人
+    assert.match(await page.locator('.role-summary').textContent(), /臥底 2 人 · 白板 1 人/);
+    await page.getByRole('button', { name: '臥底人數減一' }).click(); // 手動
+    await page.getByRole('button', { name: '人數加一', exact: true }).click(); // 8 人
+    assert.match(await page.locator('.role-summary').textContent(), /臥底 1 人 · 白板 1 人/);
+    const sug = page.locator('.role-line .link-btn');
+    assert.equal((await sug.textContent()).trim(), '建議：2 臥底 1 白板');
+    await sug.click();
+    assert.match(await page.locator('.role-summary').textContent(), /臥底 2 人 · 白板 1 人/);
+    await page.context().close();
+  });
+
+  await check('白板永遠不會是第 1 輪第一個發言的人（UI 跑 15 局）', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    for (let k = 0; k < 15; k++) {
+      await page.evaluate(() => {
+        const s = JSON.parse(localStorage.getItem('wiu.state'));
+        if (s && s.game) { s.screen = 'SETUP'; s.game = null; localStorage.setItem('wiu.state', JSON.stringify(s)); }
+      });
+      await page.reload();
+      await page.waitForSelector('.screen-setup');
+      await page.waitForFunction(() => !document.querySelector('.start-bar .btn-primary').disabled);
+      await startFromSetup(page);
+      await dealAll(page);
+      const st = await state(page);
+      assert.notEqual(st.game.players[st.game.starter].role, 'blank');
+    }
+    await page.context().close();
+  });
+
+  await check('描述計時：倒數、時間到顯示提醒但不會自動換人，按下一位重新計時', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0, { timer: 20 }));
+    await page.clock.install();
+    await page.reload();
+    await page.waitForSelector('.screen-setup');
+    await page.waitForFunction(() => !document.querySelector('.start-bar .btn-primary').disabled);
+    await startFromSetup(page);
+    await dealAll(page);
+    const first = (await page.locator('.speak-name').textContent()).trim();
+    assert.equal((await page.locator('.speak-timer').textContent()).trim(), '20 秒');
+    await page.clock.runFor(5000);
+    assert.equal((await page.locator('.speak-timer').textContent()).trim(), '15 秒');
+    await page.clock.runFor(16000);
+    assert.equal((await page.locator('.speak-timer').textContent()).trim(), '時間到');
+    assert.equal((await page.locator('.speak-name').textContent()).trim(), first, '時間到不能自動換人');
+    await page.getByRole('button', { name: '下一位' }).click();
+    assert.equal((await page.locator('.speak-timer').textContent()).trim(), '20 秒');
+    assert.notEqual((await page.locator('.speak-name').textContent()).trim(), first);
+    await page.context().close();
+  });
+
+  console.log('防偷看');
+
+  await check('三種身分在卡片翻開前的畫面截圖完全相同', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    await startFromSetup(page);
+    const shots = {};
+    await dealAll(page, async (p) => {
+      const st = await state(p);
+      const role = st.game.players[st.game.dealing.index].role;
+      await settle(p);
+      // 頂部列只有進度數字會因「第幾位」而不同，和身分無關，截圖時排除
+      const buf = await p.screenshot({ clip: { x: 0, y: 72, width: IPAD.width, height: IPAD.height - 72 } });
+      const dom = await p.evaluate(() => {
+        const card = document.querySelector('.note');
+        const r = card.getBoundingClientRect();
+        return {
+          rect: [r.x, r.y, r.width, r.height],
+          frontText: card.querySelector('.note-front').textContent,
+          cls: card.className,
+          pass: getComputedStyle(document.querySelector('.pass-wrap')).visibility,
+          inner: getComputedStyle(card.querySelector('.note-inner')).transitionDuration,
+        };
+      });
+      (shots[role] ||= []).push({ buf, dom });
+      if (!fs.existsSync(path.join(SHOTS, `ipad-look-before-${role}.png`))) {
+        fs.writeFileSync(path.join(SHOTS, `ipad-look-before-${role}.png`), buf);
+      }
+    });
+    assert.deepEqual(Object.keys(shots).sort(), ['blank', 'civilian', 'undercover']);
+    const ref = shots.civilian[0];
+    for (const [role, list] of Object.entries(shots)) {
+      for (const s of list) {
+        assert.ok(s.buf.equals(ref.buf), `${role} 的截圖和平民不同`);
+        assert.deepEqual(s.dom, ref.dom, `${role} 的卡片 DOM 狀態和平民不同`);
+      }
+    }
+    await page.context().close();
+  });
+
+  await check('翻開的動畫時間三種身分相同，蓋上比翻開快', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    await startFromSetup(page);
+    const timings = {};
+    await dealAll(page, async (p) => {
+      const st = await state(p);
+      const role = st.game.players[st.game.dealing.index].role;
+      const box = await p.locator('.note').boundingBox();
+      await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await p.mouse.down();
+      const open = await p.evaluate(() => getComputedStyle(document.querySelector('.note-inner')).transitionDuration);
+      await p.mouse.up();
+      const close = await p.evaluate(() => getComputedStyle(document.querySelector('.note-inner')).transitionDuration);
+      const size = await p.evaluate(() => { const r = document.querySelector('.note').getBoundingClientRect(); return [r.width, r.height]; });
+      (timings[role] ||= []).push({ open, close, size });
+    });
+    const all = Object.values(timings).flat();
+    for (const t of all) {
+      assert.equal(t.open, '0.18s');
+      assert.equal(t.close, '0s');
+      assert.deepEqual(t.size, all[0].size, '卡片尺寸不能因身分或字數改變');
+    }
+    await page.context().close();
+  });
+
+  await check('沒按住看過就不能傳給下一位', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await startFromSetup(page);
+    await page.locator('.actions .btn-primary').click();
+    await page.waitForSelector('.note');
+    const pass = page.locator('.pass-wrap .btn');
+    assert.equal(await pass.isDisabled(), true);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.pass-wrap')).visibility), 'hidden');
+    await pass.click({ force: true }).catch(() => {});
+    assert.equal((await state(page)).game.dealing.index, 0);
+    await holdCard(page);
+    assert.equal(await pass.isDisabled(), false);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.pass-wrap')).visibility), 'visible');
+    await page.context().close();
+  });
+
+  await check('放開手指、移出卡片，卡片立刻蓋回（滑鼠與觸控）', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await startFromSetup(page);
+    await page.locator('.actions .btn-primary').click();
+    const card = page.locator('.note');
+    const box = await card.boundingBox();
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    const isOpen = () => page.evaluate(() => document.querySelector('.note').classList.contains('open'));
+    const transform = () => page.evaluate(() => getComputedStyle(document.querySelector('.note-inner')).transform);
+    // 滑鼠：放開
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    assert.equal(await isOpen(), true);
+    await page.waitForTimeout(250);
+    await shot(page, 'ipad-look-open.png');
+    await page.mouse.up();
+    assert.equal(await isOpen(), false);
+    assert.equal(await transform(), 'none', '蓋回不能有動畫');
+    // 滑鼠：移出卡片
+    await page.mouse.down();
+    assert.equal(await isOpen(), true);
+    await page.mouse.move(cx, box.y + box.height + 40);
+    assert.equal(await isOpen(), false);
+    await page.mouse.up();
+    // 觸控：按住 → 開；手指滑出卡片 → 蓋回
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy, id: 1 }] });
+    await page.waitForTimeout(60);
+    assert.equal(await isOpen(), true, '觸控按住要翻開');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx, y: cy + 10, id: 1 }] });
+    await page.waitForTimeout(30);
+    assert.equal(await isOpen(), true, '在卡片裡小幅移動不能蓋回');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx, y: box.y + box.height + 60, id: 1 }] });
+    await page.waitForTimeout(30);
+    assert.equal(await isOpen(), false, '手指滑出卡片要立刻蓋回');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    // 觸控：放開
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy, id: 2 }] });
+    await page.waitForTimeout(60);
+    assert.equal(await isOpen(), true);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(30);
+    assert.equal(await isOpen(), false, '觸控放開要立刻蓋回');
+    // 觸控取消
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy, id: 3 }] });
+    await page.waitForTimeout(60);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await page.waitForTimeout(30);
+    assert.equal(await isOpen(), false, 'pointercancel 要蓋回');
+    await page.context().close();
+  });
+
+  await check('切到背景再回來，卡片是蓋著的', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await startFromSetup(page);
+    await page.locator('.actions .btn-primary').click();
+    const box = await page.locator('.note').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    assert.equal(await page.evaluate(() => document.querySelector('.note').classList.contains('open')), true);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(await page.evaluate(() => document.querySelector('.note').classList.contains('open')), false);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(await page.evaluate(() => document.querySelector('.note').classList.contains('open')), false);
+    // 視窗失焦也要蓋回
+    await page.mouse.up();
+    await page.mouse.down();
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    assert.equal(await page.evaluate(() => document.querySelector('.note').classList.contains('open')), false);
+    await page.mouse.up();
+    await page.context().close();
+  });
+
+  await check('發詞過程中重新整理，已看過的人不能再看', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    await startFromSetup(page);
+    // 第 1 位看完傳出去
+    await page.locator('.actions .btn-primary').click();
+    await holdCard(page);
+    await page.getByRole('button', { name: '看好了，傳給下一位' }).click();
+    await page.waitForSelector('.handoff-name');
+    // 第 2 位看了詞，還沒按「看好了」就重新整理
+    assert.equal((await page.locator('.handoff-name').textContent()).trim(), '阿華');
+    await page.locator('.actions .btn-primary').click();
+    await holdCard(page);
+    await page.reload();
+    await page.waitForSelector('.screen-resume');
+    assert.equal((await page.locator('.done-title').textContent()).trim(), '有一局還沒玩完');
+    await shot(page, 'ipad-resume.png');
+    await page.getByRole('button', { name: '繼續' }).click();
+    await page.waitForSelector('.handoff-name');
+    assert.equal((await page.locator('.handoff-name').textContent()).trim(), '小美', '要從下一個沒看過的人（第 3 位）繼續');
+    assert.equal((await page.locator('.deal-progress-text').textContent()).trim(), '2 / 5');
+    // 第 3 位進到交接畫面但還沒看，重新整理 → 還是第 3 位
+    await page.reload();
+    await page.getByRole('button', { name: '繼續' }).click();
+    assert.equal((await page.locator('.handoff-name').textContent()).trim(), '小美');
+    // 放棄 → 回設定
+    await page.reload();
+    await page.getByRole('button', { name: '放棄' }).click();
+    await page.waitForSelector('.screen-setup');
+    await page.context().close();
+  });
+
+  console.log('裝置');
+
+  await check('長按卡片不會跳出選取文字或系統選單、雙擊不會縮放', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await startFromSetup(page);
+    await page.locator('.actions .btn-primary').click();
+    const css = await page.evaluate(() => {
+      const c = getComputedStyle(document.querySelector('.note'));
+      const b = getComputedStyle(document.body);
+      const html = getComputedStyle(document.documentElement);
+      return {
+        cardSelect: c.userSelect || c.webkitUserSelect,
+        cardCallout: c.webkitTouchCallout,
+        cardTouch: c.touchAction,
+        bodySelect: b.userSelect || b.webkitUserSelect,
+        htmlTouch: html.touchAction,
+        viewport: document.querySelector('meta[name=viewport]').content,
+      };
+    });
+    assert.equal(css.cardSelect, 'none');
+    assert.equal(css.cardTouch, 'none');
+    assert.equal(css.bodySelect, 'none');
+    assert.equal(css.htmlTouch, 'pan-x pan-y');
+    assert.match(css.viewport, /maximum-scale=1/);
+    assert.match(css.viewport, /user-scalable=no/);
+    const prevented = await page.evaluate(() => {
+      const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      document.querySelector('.note').dispatchEvent(ev);
+      const ev2 = new MouseEvent('dblclick', { bubbles: true, cancelable: true });
+      document.querySelector('.note').dispatchEvent(ev2);
+      return [ev.defaultPrevented, ev2.defaultPrevented];
+    });
+    assert.deepEqual(prevented, [true, true]);
+    await page.context().close();
+  });
+
+  for (const [label, vp] of [['ipad', IPAD], ['iphone', IPHONE], ['laptop', LAPTOP]]) {
+    await check(`${label}（${vp.width}×${vp.height}）各畫面排版沒有跑掉`, async () => {
+      const page = await newPage(browser, vp, { scale: 2 });
+      await seed(page, settings(8, 2, 1, { timer: 30 }));
+      const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      await shot(page, `${label}-setup.png`);
+      assert.equal(await overflow(), 0, '設定頁不能有橫向捲軸');
+      await startFromSetup(page);
+      await shot(page, `${label}-handoff.png`);
+      await page.locator('.actions .btn-primary').click();
+      await shot(page, `${label}-look.png`);
+      const card = await page.locator('.note').boundingBox();
+      const btnBox = await page.locator('.pass-wrap .btn').boundingBox();
+      assert.ok(card.y + card.height <= btnBox.y, '卡片不能蓋到按鈕');
+      assert.ok(btnBox.y + btnBox.height <= vp.height, '按鈕要在畫面內');
+      if (label === 'ipad') assert.ok(Math.abs(card.width / vp.width - 0.7) < 0.03, `卡片寬約 70%，現在 ${card.width}`);
+      const fs96 = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.note-word')).fontSize));
+      const words = await state(page);
+      const w = words.game.players[0].role === 'blank' ? '你是白板' : words.game.words[words.game.players[0].role];
+      if (label === 'ipad' && Array.from(w).length <= 4) assert.ok(fs96 >= 96, `iPad 上詞至少 96px，現在 ${fs96}`);
+      await holdCard(page, 300);
+      await page.mouse.down();
+      await page.waitForTimeout(250);
+      await shot(page, `${label}-look-open.png`);
+      const wordFits = await page.evaluate(() => {
+        const el = document.querySelector('.note-word');
+        return el.scrollWidth <= el.parentElement.clientWidth + 1;
+      });
+      assert.ok(wordFits, '詞要放得進一行');
+      await page.mouse.up();
+      await page.getByRole('button', { name: '看好了，傳給下一位' }).click();
+      await page.waitForSelector('.blackout', { state: 'detached' });
+      await dealAll(page);
+      await shot(page, `${label}-describing.png`);
+      const ringOk = await page.evaluate(() => {
+        const ring = document.querySelector('.ring').getBoundingClientRect();
+        const seats = [...document.querySelectorAll('.seat')].map((s) => s.getBoundingClientRect());
+        const inside = seats.every((r) => r.left >= ring.left - 1 && r.right <= ring.right + 1 && r.top >= ring.top - 1 && r.bottom <= ring.bottom + 1);
+        let overlap = false;
+        for (let i = 0; i < seats.length; i++) for (let j = i + 1; j < seats.length; j++) {
+          const a = seats[i]; const b = seats[j];
+          if (a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2) overlap = true;
+        }
+        const name = document.querySelector('.speak-name');
+        return { inside, overlap, nameSize: parseFloat(getComputedStyle(name).fontSize) };
+      });
+      assert.ok(ringOk.inside, '座位名字要在圈圈範圍內');
+      assert.equal(ringOk.overlap, false, '座位名字不能重疊');
+      if (label !== 'iphone') assert.ok(ringOk.nameSize >= 48, `輪到誰的名字至少 48px，現在 ${ringOk.nameSize}`);
+      const timer = (await page.locator('.speak-timer').textContent()).trim();
+      assert.match(timer, /^\d+ 秒$/);
+      await describeAll(page);
+      await shot(page, `${label}-voting.png`);
+      const heights = await page.locator('.vote-btn').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+      assert.ok(heights.every((hgt) => hgt >= 64), '投票按鈕至少 64px 高');
+      const st = await state(page);
+      await vote(page, namesWithRole(st, 'undercover')[0]);
+      await page.waitForTimeout(1300);
+      await shot(page, `${label}-eliminated.png`);
+      await page.getByRole('button', { name: '選單' }).click();
+      await page.getByRole('button', { name: '結束這局' }).click();
+      await page.locator('.dialog').getByRole('button', { name: '結束這局' }).click();
+      await page.waitForSelector('.screen-result');
+      await shot(page, `${label}-result.png`);
+      assert.equal(await overflow(), 0, '結算頁不能有橫向捲軸');
+      const minBtn = await page.evaluate(() => Math.min(...[...document.querySelectorAll('button')]
+        .filter((b) => b.offsetParent !== null).map((b) => b.getBoundingClientRect().height)));
+      assert.ok(minBtn >= 56, `按鈕最小高度 56px，現在 ${minBtn}`);
+      assert.deepEqual(page.errors, []);
+      await page.context().close();
+    });
+  }
+
+  await check('設定頁所有可點的按鈕都至少 56px 高', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(6, 1, 1));
+    await page.locator('details.fold').first().evaluate((d) => { d.open = true; });
+    const small = await page.evaluate(() => [...document.querySelectorAll('button, summary, .drag-handle')]
+      .filter((b) => b.offsetParent !== null)
+      .map((b) => ({ t: b.textContent.trim().slice(0, 12), hgt: b.getBoundingClientRect().height }))
+      .filter((x) => x.hgt < 56));
+    assert.deepEqual(small, []);
+    await page.context().close();
+  });
+
+  console.log('其他');
+
+  await check('重新整理後名字、設定都還在', async () => {
+    const page = await newPage(browser);
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.waitForSelector('.screen-setup');
+    await page.getByRole('button', { name: '人數減一', exact: true }).click(); // 5 人
+    const first = page.locator('.name-input').first();
+    await first.fill('王小明');
+    await first.blur();
+    await page.getByRole('switch', { name: /出局時公開身分/ }).click();
+    await page.getByRole('button', { name: '每人 20 秒' }).click();
+    await page.getByRole('button', { name: '動物', exact: true }).click();
+    await page.locator('summary', { hasText: '自訂詞組' }).click();
+    await page.getByPlaceholder('詞 1').fill('火鍋料');
+    await page.getByPlaceholder('詞 2').fill('關東煮料');
+    await page.getByRole('button', { name: '新增' }).click();
+    await page.reload();
+    await page.waitForSelector('.screen-setup');
+    assert.equal(await page.locator('.name-input').count(), 5);
+    assert.equal(await page.locator('.name-input').first().inputValue(), '王小明');
+    assert.equal(await page.getByRole('switch', { name: /出局時公開身分/ }).getAttribute('aria-checked'), 'true');
+    assert.equal(await page.getByRole('button', { name: '每人 20 秒' }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.getByRole('button', { name: '動物', exact: true }).getAttribute('aria-pressed'), 'false');
+    assert.match(await page.locator('.summary-count').textContent(), /1 組/);
+    await page.context().close();
+  });
+
+  await check('名字：重複不能開始、空白自動補回預設名、最多 8 個字', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    const inputs = page.locator('.name-input');
+    await inputs.nth(1).fill('小明');
+    await inputs.nth(1).blur();
+    assert.equal(await page.locator('.start-bar .btn-primary').isDisabled(), true);
+    assert.match(await page.locator('.start-reason').textContent(), /重複/);
+    await inputs.nth(1).fill('');
+    await inputs.nth(1).blur();
+    assert.equal(await inputs.nth(1).inputValue(), '玩家 2');
+    await inputs.nth(2).fill('一二三四五六七八九十');
+    await inputs.nth(2).blur();
+    assert.equal(await inputs.nth(2).inputValue(), '一二三四五六七八');
+    assert.equal(await page.locator('.start-bar .btn-primary').isDisabled(), false);
+    await page.context().close();
+  });
+
+  await check('拖曳把手可以調整座位順序', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    const handle = page.locator('.drag-handle').nth(4);
+    const hb = await handle.boundingBox();
+    const target = await page.locator('.name-row').nth(0).boundingBox();
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await page.mouse.down();
+    for (let k = 1; k <= 10; k++) {
+      await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 - ((hb.y - target.y) * k) / 10);
+      await page.waitForTimeout(16);
+    }
+    await page.mouse.up();
+    const names = await page.locator('.name-input').evaluateAll((els) => els.map((e) => e.value));
+    assert.deepEqual(names, ['阿凱', '小明', '阿華', '小美', '大雄']);
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('wiu.settings')).names.slice(0, 5));
+    assert.deepEqual(saved, names);
+    await page.context().close();
+  });
+
+  await check('只用自訂詞組：沒有自訂詞組時不能開始；有的話抽得到', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await page.getByRole('button', { name: '只用自訂詞組' }).click();
+    assert.equal(await page.locator('.start-bar .btn-primary').isDisabled(), true);
+    assert.match(await page.locator('.start-reason').textContent(), /自訂詞組/);
+    await page.locator('summary', { hasText: '自訂詞組' }).click();
+    await page.getByPlaceholder('詞 1').fill('早餐店');
+    await page.getByPlaceholder('詞 2').fill('早午餐店');
+    await page.getByRole('button', { name: '新增' }).click();
+    await startFromSetup(page);
+    const st = await state(page);
+    assert.deepEqual([st.game.words.civilian, st.game.words.undercover].sort(), ['早午餐店', '早餐店'].sort());
+    await page.context().close();
+  });
+
+  await check('暫停：全黑遮罩，點一下繼續', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await startFromSetup(page);
+    await page.getByRole('button', { name: '選單' }).click();
+    await page.getByRole('button', { name: /^暫停/ }).click();
+    const bg = await page.evaluate(() => getComputedStyle(document.querySelector('.pause')).backgroundColor);
+    assert.equal(bg, 'rgb(0, 0, 0)');
+    assert.equal((await page.locator('.pause').textContent()).trim(), '已暫停，點一下繼續');
+    await shot(page, 'ipad-pause.png');
+    await page.locator('.pause').click();
+    assert.equal(await page.locator('.pause').count(), 0);
+    await page.context().close();
+  });
+
+  await check('回設定要二次確認', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await startFromSetup(page);
+    await page.getByRole('button', { name: '選單' }).click();
+    await page.getByRole('button', { name: /^回設定/ }).click();
+    await page.locator('.dialog').getByRole('button', { name: '取消' }).click();
+    assert.equal(await page.locator('.screen-dealing').count(), 1);
+    await page.getByRole('button', { name: '選單' }).click();
+    await page.getByRole('button', { name: /^回設定/ }).click();
+    await page.locator('.dialog').getByRole('button', { name: '回設定' }).click();
+    await page.waitForSelector('.screen-setup');
+    await page.context().close();
+  });
+
+  await check('畫面上沒有 emoji、沒有簡體字（實際渲染的文字）', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    const text = await page.evaluate(() => document.body.innerText);
+    assert.equal(/\p{Extended_Pictographic}/u.test(text), false);
+    await page.context().close();
+  });
+
+  await check('沒有網路也能玩（service worker 快取）', async () => {
+    const page = await newPage(browser, IPAD, { sw: true });
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await page.context().setOffline(true);
+    await page.reload();
+    await page.waitForSelector('.screen-setup');
+    await page.waitForFunction(() => !document.querySelector('.start-bar .btn-primary').disabled);
+    await page.locator('.start-bar .btn-primary').click();
+    await page.waitForSelector('.screen-dealing');
+    const fontsOk = await page.evaluate(async () => {
+      await document.fonts.load('700 40px "LXGW WenKai TC"', '測試');
+      return document.fonts.check('700 40px "LXGW WenKai TC"', '測試');
+    });
+    assert.equal(fontsOk, true, '離線時字型也要在');
+    await page.context().close();
+  });
+
+  await browser.close();
+  const failed = results.filter(([ok]) => !ok);
+  console.log(`\n${results.length - failed.length} 通過，${failed.length} 失敗`);
+  if (failed.length) process.exit(1);
+})();

@@ -1,0 +1,11 @@
+{
+  "name": "who-is-undercover",
+  "private": true,
+  "type": "module",
+  "description": "誰是臥底（單台平板傳遞版）",
+  "scripts": {
+    "test": "node tests/game.test.js",
+    "check-words": "node scripts/check-words.js",
+    "check-text": "node scripts/check-text.js"
+  }
+}

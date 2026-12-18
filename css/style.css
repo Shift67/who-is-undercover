@@ -1,5 +1,6 @@
 /* 誰是臥底 —— 摺起來的祕密紙條
-   顏色：白底、近黑字、灰階、一個鈷藍重點色；印章紅只用在「出局」印章。
+   顏色：白底、近黑字、灰階、一個鈷藍重點色；印章紅只用在印章（「出局」章、投票的圈選章）。
+   投票時的爆炸是使用者要求加的例外：第 1 票橘色、第 2 票起粉紅色。
    漸層只有一處：紙條的摺痕。不用任何 3D 變形，動畫只動 transform、opacity、clip-path。 */
 
 @font-face {
@@ -1412,6 +1413,160 @@ html[data-stage="dark"] body {
 
 .vote-voters .tie-item {
   font-size: 18px;
+}
+
+/* 圈選章：點在哪裡就蓋在哪裡，圓圈裡一個「卜」 */
+.vote-marks {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.vote-stamp {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border: 3px solid var(--stamp);
+  border-radius: 50%;
+  color: var(--stamp);
+  font-family: var(--font-card);
+  font-weight: 700;
+  font-size: 25px;
+  line-height: 1;
+  opacity: 0.88;
+  mix-blend-mode: multiply;
+  transform: rotate(var(--tilt, 0deg));
+  -webkit-mask-image: url("../img/stamp-mask.png");
+  mask-image: url("../img/stamp-mask.png");
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
+.vote-stamp.is-new {
+  animation: vote-stamp-in 200ms cubic-bezier(0.3, 0, 0.3, 1) both;
+}
+
+@keyframes vote-stamp-in {
+  0% { opacity: 0; transform: rotate(var(--tilt, 0deg)) scale(1.9); }
+  70% { opacity: 0.88; transform: rotate(var(--tilt, 0deg)) scale(0.92); }
+  100% { opacity: 0.88; transform: rotate(var(--tilt, 0deg)) scale(1); }
+}
+
+/* 名條被點到：第 1 票彈一下，第 2 票更用力，第 3 票以上還會晃 */
+.vote-btn.is-hit-1 {
+  animation: hit-1 260ms ease-out both;
+}
+
+.vote-btn.is-hit-2 {
+  animation: hit-2 360ms ease-out both;
+}
+
+.vote-btn.is-hit-3 {
+  animation: hit-3 460ms ease-out both;
+}
+
+@keyframes hit-1 {
+  0% { transform: scale(0.94); }
+  60% { transform: scale(1.04); }
+  100% { transform: none; }
+}
+
+@keyframes hit-2 {
+  0% { transform: scale(0.9); }
+  40% { transform: scale(1.1) rotate(-2deg); }
+  70% { transform: scale(0.98) rotate(1.5deg); }
+  100% { transform: none; }
+}
+
+@keyframes hit-3 {
+  0% { transform: scale(0.86); }
+  25% { transform: scale(1.16) rotate(-3deg) translateX(-4px); }
+  45% { transform: scale(1.06) rotate(3deg) translateX(4px); }
+  65% { transform: scale(1.03) rotate(-2deg) translateX(-2px); }
+  100% { transform: none; }
+}
+
+/* 爆炸：疊在畫面最上層，點在哪裡就從哪裡炸開。
+   第 1 票橘色，第 2 票起粉紅色，票越多火花越多、越遠、越久。 */
+.boom {
+  position: fixed;
+  z-index: 70;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.boom > i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+}
+
+.boom-flash {
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  background: var(--c);
+  -webkit-clip-path: polygon(50% 0%, 61% 32%, 96% 18%, 72% 46%, 100% 62%, 66% 66%, 72% 100%, 50% 74%, 26% 100%, 32% 66%, 0% 62%, 28% 46%, 6% 18%, 39% 32%);
+  clip-path: polygon(50% 0%, 61% 32%, 96% 18%, 72% 46%, 100% 62%, 66% 66%, 72% 100%, 50% 74%, 26% 100%, 32% 66%, 0% 62%, 28% 46%, 6% 18%, 39% 32%);
+  animation: boom-flash calc(var(--dur) * 0.6) ease-out both;
+}
+
+.boom-ring {
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  border: 4px solid var(--c);
+  border-radius: 50%;
+  animation: boom-ring var(--dur) cubic-bezier(0.1, 0.7, 0.3, 1) both;
+}
+
+.boom-ring-2 {
+  border-width: 3px;
+  animation-delay: 70ms;
+}
+
+.boom-ring-3 {
+  border-width: 2px;
+  animation-delay: 140ms;
+}
+
+.boom-spark {
+  width: 6px;
+  height: 18px;
+  margin: -9px 0 0 -3px;
+  border-radius: 3px;
+  background: var(--c);
+  animation: boom-spark var(--dur) cubic-bezier(0.1, 0.8, 0.3, 1) both;
+}
+
+.boom-spark:nth-child(3n) {
+  width: 4px;
+  height: 12px;
+}
+
+@keyframes boom-flash {
+  0% { opacity: 1; transform: scale(0.2) rotate(0deg); }
+  40% { opacity: 1; transform: scale(calc(var(--s) * 1.15)) rotate(12deg); }
+  100% { opacity: 0; transform: scale(calc(var(--s) * 1.5)) rotate(25deg); }
+}
+
+@keyframes boom-ring {
+  0% { opacity: 1; transform: scale(0.3); }
+  50% { opacity: 1; }
+  100% { opacity: 0; transform: scale(calc(var(--s) * 2.6)); }
+}
+
+@keyframes boom-spark {
+  0% { opacity: 1; transform: rotate(var(--a)) translateY(-10px) scaleY(1.3); }
+  65% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(var(--a)) translateY(var(--d)) scaleY(0.3); }
 }
 
 .vote-btn.is-toggle[aria-pressed="true"] {

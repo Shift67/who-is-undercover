@@ -344,6 +344,69 @@ function namesWithRole(st, role) {
     await page.context().close();
   });
 
+  await check('投票：點哪裡就在哪裡蓋圈選章，第 1 票橘色爆炸、第 2 票粉紅色更大', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 0));
+    await startFromSetup(page);
+    await dealAll(page);
+    await describeAll(page);
+    const st = await state(page);
+    const order = st.game.vote.order.map((id) => st.game.players[id].name);
+    const target = order[2];
+    const btn = page.getByRole('button', { name: `投給 ${target}`, exact: true });
+    const box = await btn.boundingBox();
+    // 第 1 票：點在名條左上
+    const p1 = [box.x + 30, box.y + 28];
+    await page.mouse.click(p1[0], p1[1]);
+    const boom1 = await page.evaluate(() => {
+      const b = document.querySelector('.boom');
+      return b && { cls: b.className, c: b.style.getPropertyValue('--c'), sparks: b.querySelectorAll('.boom-spark').length,
+        rings: b.querySelectorAll('.boom-ring').length, left: parseFloat(b.style.left), top: parseFloat(b.style.top) };
+    });
+    assert.ok(boom1, '點下去要有爆炸');
+    assert.equal(boom1.c, '#FF8A1F', '第 1 票橘色');
+    assert.ok(Math.abs(boom1.left - p1[0]) <= 1 && Math.abs(boom1.top - p1[1]) <= 1, `從點的位置炸開：${boom1.left},${boom1.top}`);
+    await page.waitForTimeout(80);
+    await shot(page, 'ipad-vote-boom-1.png').catch(() => {});
+    await page.waitForTimeout(700);
+    const stamp1 = await page.evaluate((name) => {
+      const b = [...document.querySelectorAll('.vote-btn')].find((x) => x.querySelector('.vote-name').textContent === name);
+      const s = b.querySelector('.vote-stamp');
+      const r = s.getBoundingClientRect();
+      return { text: s.textContent, x: r.left + r.width / 2, y: r.top + r.height / 2, color: getComputedStyle(s).color, n: b.querySelectorAll('.vote-stamp').length };
+    }, target);
+    assert.equal(stamp1.text, '卜');
+    assert.equal(stamp1.color, 'rgb(224, 54, 44)');
+    assert.equal(stamp1.n, 1);
+    assert.ok(Math.abs(stamp1.x - p1[0]) < 3 && Math.abs(stamp1.y - p1[1]) < 3, `章蓋在點的位置：${stamp1.x},${stamp1.y}`);
+    // 第 2 票：點在右下
+    const p2 = [box.x + box.width - 30, box.y + box.height - 26];
+    await page.mouse.click(p2[0], p2[1]);
+    const boom2 = await page.evaluate(() => {
+      const all = [...document.querySelectorAll('.boom')];
+      const b = all[all.length - 1];
+      return { c: b.style.getPropertyValue('--c'), sparks: b.querySelectorAll('.boom-spark').length, rings: b.querySelectorAll('.boom-ring').length, s: parseFloat(b.style.getPropertyValue('--s')) };
+    });
+    assert.equal(boom2.c, '#FF4FA3', '第 2 票粉紅色');
+    assert.ok(boom2.sparks > boom1.sparks && boom2.rings > boom1.rings, '第 2 票的爆炸比第 1 票強');
+    await page.waitForTimeout(120);
+    await shot(page, 'ipad-vote-boom-2.png').catch(() => {});
+    await page.waitForTimeout(800);
+    const n = await page.evaluate((name) => [...document.querySelectorAll('.vote-btn')].find((x) => x.querySelector('.vote-name').textContent === name).querySelectorAll('.vote-stamp').length, target);
+    assert.equal(n, 2, '同一個人第 2 票出現第 2 個章');
+    // 收回上一票：章也跟著拿掉
+    await page.getByRole('button', { name: /上一票投錯了/ }).click();
+    const n2 = await page.evaluate((name) => [...document.querySelectorAll('.vote-btn')].find((x) => x.querySelector('.vote-name').textContent === name).querySelectorAll('.vote-stamp').length, target);
+    assert.equal(n2, 1);
+    // 重新整理後章還在同一個位置
+    await page.reload();
+    await page.getByRole('button', { name: '繼續' }).click();
+    await page.waitForSelector('.screen-voting .vote-stamp');
+    assert.equal(await page.locator('.vote-stamp').count(), 1);
+    assert.deepEqual(page.errors, []);
+    await page.context().close();
+  });
+
   await check('平票：投出平票自動進加賽 → 只能投平票的人', async () => {
     const page = await newPage(browser);
     await seed(page, settings(6, 1, 1));

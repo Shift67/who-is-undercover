@@ -223,14 +223,18 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
 
     // ---- 投票 ----
     /** 輪到的人點一個名字：算一票。最後一個人投完就自動開票。 */
-    castVote(target) {
+    castVote(target, at = null) {
       const g = need('VOTING');
       const before = clone(g);
       const v = ensureVote(before);
       if (v.ballots.length >= v.order.length) throw new Error('大家都投完了');
       const voter = v.order[v.ballots.length];
       if (!G.voteChoices(g.players, voter, v.restrict).includes(target)) throw new Error('不能投這個人');
-      const ballots = [...v.ballots, { voter, target }];
+      // at：點在名條上的位置（0～1 的比例），用來把圈選章蓋在同一個地方
+      const pos = Array.isArray(at) && at.length === 2 && at.every((n) => Number.isFinite(n))
+        ? at.map((n) => Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000)
+        : null;
+      const ballots = [...v.ballots, pos ? { voter, target, at: pos } : { voter, target }];
       if (ballots.length < v.order.length) {
         edit((next) => { next.game.vote = { ...v, ballots }; });
         return null;

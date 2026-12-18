@@ -502,6 +502,138 @@ test('發詞中重新整理：已經看過詞的人不能再看', () => {
   assert.equal(firstUnseen(restored.game, restored.game.dealing.index), 2);
 });
 
+// ---------- 輪流點名字投票 ----------
+
+/** 讓 target 得最多票：其他人都投他，他自己投座位上下一個能投的人。 */
+function voteOut(s, target) {
+  for (;;) {
+    const g = s.get().game;
+    const v = g.vote;
+    if (s.get().screen !== 'VOTING') return;
+    const voter = v.order[v.ballots.length];
+    const choices = G.voteChoices(g.players, voter, v.restrict);
+    s.actions.castVote(voter === target ? choices[0] : target);
+  }
+}
+
+/** 照給定的對象依序投票（每個元素是這一票投給誰）。 */
+function castAll(s, targets) {
+  for (const t of targets) s.actions.castVote(t);
+}
+
+test('開票：最高票只有一人、平票、零票的人也列出來', () => {
+  const a = G.tallyVotes([{ voter: 0, target: 2 }, { voter: 1, target: 2 }, { voter: 2, target: 0 }], [0, 1, 2]);
+  assert.deepEqual(a.top, [2]);
+  assert.equal(a.max, 2);
+  assert.deepEqual(a.counts, [{ id: 0, votes: 1 }, { id: 1, votes: 0 }, { id: 2, votes: 2 }]);
+  const b = G.tallyVotes([{ voter: 0, target: 1 }, { voter: 1, target: 0 }, { voter: 2, target: 3 }, { voter: 3, target: 2 }], [0, 1, 2, 3]);
+  assert.deepEqual(b.top, [0, 1, 2, 3], '每人一票就是全部平票');
+});
+
+test('投票：每個存活的人輪流投一次、不能投自己、不能投出局的人', () => {
+  const s = newStore(51);
+  s.actions.startGame({ names: names(5), counts: { undercover: 1, blank: 0 }, rules: rules(), words });
+  dealAll(s);
+  speakAll(s);
+  const g = s.get().game;
+  assert.equal(g.vote.order.length, 5);
+  assert.equal(g.vote.order[0], g.starter, '從本輪起始者開始投');
+  const first = g.vote.order[0];
+  assert.throws(() => s.actions.castVote(first), '不能投自己');
+  assert.throws(() => s.actions.castVote(99));
+  const other = G.voteChoices(g.players, first)[0];
+  assert.equal(s.actions.castVote(other), null, '還沒投完不開票');
+  assert.equal(s.get().game.vote.ballots.length, 1);
+  s.actions.undoVote();
+  assert.equal(s.get().game.vote.ballots.length, 0, '上一票投錯可以收回');
+  voteOut(s, other);
+  assert.equal(s.get().screen, 'ELIMINATED', '投完自動開票，最高票的人出局');
+  assert.equal(s.get().game.lastOut.id, other);
+  assert.equal(s.get().game.lastOut.votes, 4);
+  // 下一輪：出局的人不能投、也不能被投
+  s.actions.afterElimination();
+  if (s.get().screen === 'DESCRIBING') {
+    speakAll(s);
+    const g2 = s.get().game;
+    assert.equal(g2.vote.order.length, 4);
+    assert.ok(!g2.vote.order.includes(other));
+    assert.throws(() => s.actions.castVote(other));
+  }
+});
+
+test('投票：最後一票投錯，用「復原上一次出局」回到最後一票之前', () => {
+  const s = newStore(52);
+  s.actions.startGame({ names: names(4), counts: { undercover: 1, blank: 0 }, rules: rules(), words });
+  dealAll(s);
+  speakAll(s);
+  const civ = idsOf(s, G.CIVILIAN)[0];
+  voteOut(s, civ);
+  assert.equal(s.get().screen, 'ELIMINATED');
+  s.actions.undoLast();
+  assert.equal(s.get().screen, 'VOTING');
+  const v = s.get().game.vote;
+  assert.equal(v.ballots.length, v.order.length - 1, '只收回最後一票');
+  assert.ok(s.get().game.players[civ].alive);
+});
+
+test('投票平票 → 自動進加賽（平票的人自動選好）→ 加賽只能投他們 → 出局', () => {
+  const s = newStore(53);
+  s.actions.startGame({ names: names(4), counts: { undercover: 1, blank: 0 }, rules: rules(), words });
+  dealAll(s);
+  speakAll(s);
+  const order = s.get().game.vote.order;
+  // 兩人互投、另外兩人也互投 → 四人各一票，全部平票；改成 2:2
+  const [a, b, c, d] = order;
+  castAll(s, [b, a, a, b]);
+  assert.equal(s.get().screen, 'TIEBREAK');
+  const t = s.get().game.tie;
+  assert.equal(t.phase, 'speak', '第一次平票直接進加賽');
+  assert.deepEqual(t.order.slice().sort(), [a, b].sort());
+  assert.equal(t.max, 2);
+  // 按錯可以回去改最後一票
+  s.actions.tieCancel();
+  assert.equal(s.get().screen, 'VOTING');
+  assert.equal(s.get().game.vote.ballots.length, 3);
+  s.actions.castVote(b);
+  assert.equal(s.get().screen, 'TIEBREAK');
+  s.actions.tieNext();
+  s.actions.tieDone();
+  const v = s.get().game.vote;
+  assert.equal(s.get().screen, 'VOTING');
+  assert.deepEqual(v.restrict.slice().sort(), [a, b].sort());
+  assert.equal(v.ballots.length, 0);
+  assert.equal(v.order.length, 4, '加賽時所有存活的人都重投');
+  assert.throws(() => s.actions.castVote(c), '加賽只能投平票的人');
+  voteOut(s, a);
+  assert.equal(s.get().screen, 'ELIMINATED');
+  assert.equal(s.get().game.lastOut.id, a);
+  void d;
+});
+
+test('投票：加賽後又平票 → 選「這輪沒有人出局」或「再加賽一次」', () => {
+  const s = newStore(54);
+  s.actions.startGame({ names: names(4), counts: { undercover: 1, blank: 0 }, rules: rules(), words });
+  dealAll(s);
+  speakAll(s);
+  const [a, b] = s.get().game.vote.order;
+  castAll(s, [b, a, a, b]);
+  s.actions.tieNext(); s.actions.tieDone();
+  // 加賽：a 只能投 b、b 只能投 a，另外兩人各投一人 → 又平票
+  castAll(s, [b, a, a, b]);
+  assert.equal(s.get().screen, 'TIEBREAK');
+  assert.equal(s.get().game.tie.phase, 'decide');
+  s.actions.tieAgain();
+  assert.equal(s.get().game.tie.phase, 'speak');
+  s.actions.tieNext(); s.actions.tieDone();
+  castAll(s, [b, a, a, b]);
+  assert.equal(s.get().game.tie.phase, 'decide');
+  const round = s.get().game.round;
+  s.actions.tieSkip();
+  assert.equal(s.get().screen, 'DESCRIBING');
+  assert.equal(s.get().game.round, round + 1);
+  assert.equal(s.get().game.players.filter((p) => !p.alive).length, 0, '這輪沒有人出局');
+});
+
 test('壞掉的存檔會回到設定畫面', () => {
   assert.equal(sanitizeState(null).screen, 'SETUP');
   assert.equal(sanitizeState({ v: 1, screen: 'VOTING', game: { players: 'x' } }).screen, 'SETUP');

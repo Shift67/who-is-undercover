@@ -1368,6 +1368,52 @@ html[data-stage="dark"] body {
   word-break: break-all;
 }
 
+.vote-lead {
+  font-size: 20px;
+  color: var(--muted);
+}
+
+.vote-voter {
+  font-size: 80px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--accent);
+  word-break: break-all;
+  animation: fade 120ms ease-out both;
+}
+
+.vote-hint {
+  margin-top: 6px;
+  font-size: 18px;
+  color: var(--muted);
+}
+
+.stage.vote .vote-grid {
+  margin-top: 24px;
+}
+
+.vote-btn:disabled {
+  cursor: default;
+  background: #F2F2F2;
+  box-shadow: none;
+  color: var(--out);
+}
+
+.vote-self {
+  display: block;
+  margin-top: 2px;
+  font-size: 15px;
+  color: var(--out);
+}
+
+.vote-voters {
+  margin-top: 28px;
+}
+
+.vote-voters .tie-item {
+  font-size: 18px;
+}
+
 .vote-btn.is-toggle[aria-pressed="true"] {
   background: var(--ink);
   color: #FFFFFF;
@@ -1379,6 +1425,12 @@ html[data-stage="dark"] body {
 
 .stage.tie-speak .screen-title {
   margin-bottom: 40px;
+}
+
+.tie-tally {
+  margin-bottom: 12px;
+  font-size: 20px;
+  font-weight: 700;
 }
 
 .tie-current {
@@ -1454,6 +1506,14 @@ html[data-stage="dark"] body {
   background: var(--paper);
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
   animation: slip-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms both;
+}
+
+.out-votes {
+  position: relative;
+  z-index: 1;
+  margin-bottom: 6px;
+  font-size: 18px;
+  color: var(--muted);
 }
 
 .out-name {
@@ -1935,6 +1995,10 @@ html[data-stage="dark"] body {
 
   .vote-name {
     font-size: 22px;
+  }
+
+  .vote-voter {
+    font-size: 44px;
   }
 
   .screen-title {

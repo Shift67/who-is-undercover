@@ -39,6 +39,7 @@ export function mount(root, ctx) {
 
   const shake = h('div', { class: 'out-shake', style: { '--impact': `${IMPACT_AT}ms` } },
     h('div', { class: 'out-slip paper-grain' },
+      g.lastOut.votes ? h('p', { class: 'out-votes' }, `${g.lastOut.votes} 票`) : null,
       nameEl,
       h('div', { class: 'stamp out-stamp', style: { '--drop-at': `${STAMP_AT}ms` }, 'aria-hidden': 'true' },
         h('span', null, '出'), h('span', null, '局'))));

@@ -118,10 +118,41 @@ async function describeAll(page) {
   await page.waitForSelector('.screen-voting');
 }
 
+// 輪到的人點一個名字 = 一票。等這一票記下來、防連點的鎖解開，再換下一個人。
+async function castVote(page, name) {
+  const before = await page.evaluate(() => localStorage.getItem('wiu.state'));
+  await page.getByRole('button', { name: `投給 ${name}`, exact: true }).click();
+  await page.waitForFunction((b) => localStorage.getItem('wiu.state') !== b, before);
+  await page.waitForTimeout(380);
+}
+
+/** 所有人輪流投票；pick(投票者名字, 可以投的名字) 回傳要投給誰。 */
+async function voteRound(page, pick) {
+  for (;;) {
+    if (!(await page.locator('.screen-voting').count())) return;
+    const st = await state(page);
+    const v = st.game.vote;
+    const voter = st.game.players[v.order[v.ballots.length]].name;
+    const choices = await page.locator('.vote-btn:not([disabled]) .vote-name').allTextContents();
+    await castVote(page, pick(voter, choices));
+  }
+}
+
+/** 讓 name 得最高票出局：其他人都投他，他自己投別人。 */
 async function vote(page, name) {
-  await page.getByRole('button', { name, exact: true }).click();
-  await page.locator('.dialog').getByRole('button', { name: '確定' }).click();
+  await voteRound(page, (voter, choices) => (voter === name ? choices[0] : name));
   await page.waitForSelector('.screen-eliminated');
+}
+
+/** 讓 a、b 兩人票數一樣（平票）。 */
+async function voteTie(page, a, b) {
+  let n = 0;
+  await voteRound(page, (voter) => {
+    if (voter === a) return b;
+    if (voter === b) return a;
+    n += 1;
+    return n % 2 ? a : b;
+  });
 }
 
 async function continueOut(page) {
@@ -270,28 +301,82 @@ function namesWithRole(st, role) {
     await page.context().close();
   });
 
-  await check('平票：一次平票 → 加賽 → 只能選平票的人', async () => {
+  await check('輪流投票：點一下算一票、不能投自己、看不到票數、投錯可以收回、投完自動開票', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 0));
+    await startFromSetup(page);
+    await dealAll(page);
+    await describeAll(page);
+    let st = await state(page);
+    const order = st.game.vote.order.map((id) => st.game.players[id].name);
+    assert.equal(order.length, 5);
+    assert.equal(st.game.vote.order[0], st.game.starter, '從本輪起始者開始投');
+    assert.equal((await page.locator('.vote-voter').textContent()).trim(), order[0]);
+    const self = page.locator('.vote-btn.is-self');
+    assert.equal(await self.count(), 1);
+    assert.equal(await self.isDisabled(), true, '不能投自己');
+    assert.equal((await self.locator('.vote-name').textContent()).trim(), order[0]);
+    assert.equal(await page.getByRole('button', { name: '上一票投錯了' }).isDisabled(), true);
+    // 第一個人投第二個人
+    await castVote(page, order[1]);
+    assert.equal((await page.locator('.vote-voter').textContent()).trim(), order[1], '換下一個人投');
+    assert.equal(await page.locator('.vote-voters .is-done').count(), 1);
+    assert.doesNotMatch(await page.locator('.screen-voting').textContent(), /\d+\s*票/, '投票中不顯示票數');
+    // 連點兩下不會變成兩票
+    const btn = page.getByRole('button', { name: `投給 ${order[0]}`, exact: true });
+    await btn.click();
+    await btn.click({ force: true }).catch(() => {});
+    await page.waitForTimeout(400);
+    st = await state(page);
+    assert.equal(st.game.vote.ballots.length, 2, '鎖住期間連點只算一票');
+    // 投錯了：收回
+    await page.getByRole('button', { name: /上一票投錯了/ }).click();
+    st = await state(page);
+    assert.equal(st.game.vote.ballots.length, 1);
+    assert.equal((await page.locator('.vote-voter').textContent()).trim(), order[1], '收回後換那個人重投');
+    await shot(page, 'ipad-voting-turn.png');
+    // 其他人都投 order[1] → 自動開票出局，揭曉畫面有票數
+    await vote(page, order[1]);
+    st = await state(page);
+    assert.equal(st.game.players[st.game.lastOut.id].name, order[1]);
+    assert.equal(st.game.lastOut.votes, 4);
+    assert.equal((await page.locator('.out-votes').textContent()).trim(), '4 票');
+    await page.context().close();
+  });
+
+  await check('平票：投出平票自動進加賽 → 只能投平票的人', async () => {
     const page = await newPage(browser);
     await seed(page, settings(6, 1, 1));
     await startFromSetup(page);
     await dealAll(page);
     await describeAll(page);
-    await page.getByRole('button', { name: '平票' }).click();
-    await page.waitForSelector('.screen-tiebreak');
-    const pick = page.getByRole('button', { name: '選好了' });
-    assert.equal(await pick.isDisabled(), true);
-    await page.getByRole('button', { name: '小明', exact: true }).click();
-    assert.equal(await pick.isDisabled(), true, '只選 1 人不能繼續');
-    await page.getByRole('button', { name: '大雄', exact: true }).click();
-    await pick.click();
-    await page.waitForSelector('.tie-current');
+    await voteTie(page, '小明', '大雄');
+    await page.waitForSelector('.screen-tiebreak .tie-current');
+    assert.equal((await page.locator('.tie-tally').textContent()).trim(), '小明、大雄 都是 3 票');
     await shot(page, 'ipad-tiebreak.png');
     await page.getByRole('button', { name: '下一位' }).click();
-    await page.getByRole('button', { name: '回去投票' }).click();
+    await page.getByRole('button', { name: '重新投票' }).click();
     await page.waitForSelector('.screen-voting');
     const options = await page.locator('.vote-name').allTextContents();
     assert.deepEqual(options.sort(), ['大雄', '小明'].sort());
     await vote(page, '大雄');
+    const st = await state(page);
+    assert.equal(st.game.players[st.game.lastOut.id].name, '大雄');
+    await page.context().close();
+  });
+
+  await check('平票：最後一票投錯可以回去改', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(4, 1, 0));
+    await startFromSetup(page);
+    await dealAll(page);
+    await describeAll(page);
+    await voteTie(page, '小明', '阿華');
+    await page.waitForSelector('.screen-tiebreak');
+    await page.getByRole('button', { name: '最後一票投錯了' }).click();
+    await page.waitForSelector('.screen-voting');
+    const st = await state(page);
+    assert.equal(st.game.vote.ballots.length, 3);
     await page.context().close();
   });
 
@@ -301,14 +386,13 @@ function namesWithRole(st, role) {
     await startFromSetup(page);
     await dealAll(page);
     await describeAll(page);
-    await page.getByRole('button', { name: '平票' }).click();
-    await page.getByRole('button', { name: '阿華', exact: true }).click();
-    await page.getByRole('button', { name: '阿凱', exact: true }).click();
-    await page.getByRole('button', { name: '選好了' }).click();
+    await voteTie(page, '阿華', '阿凱');
     await page.getByRole('button', { name: '下一位' }).click();
-    await page.getByRole('button', { name: '回去投票' }).click();
-    await page.getByRole('button', { name: '平票' }).click();
-    await page.waitForSelector('.dialog');
+    await page.getByRole('button', { name: '重新投票' }).click();
+    await page.waitForSelector('.screen-voting');
+    await voteTie(page, '阿華', '阿凱');
+    await page.waitForSelector('.screen-tiebreak');
+    assert.equal((await page.locator('.screen-title').textContent()).trim(), '又平票了');
     assert.ok(await page.getByRole('button', { name: '再加賽一次' }).isVisible());
     await page.getByRole('button', { name: '這輪沒有人出局' }).click();
     await page.waitForSelector('.screen-describing');

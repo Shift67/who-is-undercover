@@ -4,6 +4,8 @@
 // SETUP → DEALING → DESCRIBING → VOTING
 //   VOTING →（平票）TIEBREAK → VOTING
 //   VOTING →（第二次平票、這輪沒有人出局）DESCRIBING
+//   VOTING：每個存活的人輪流點一個名字投一票，投完自動開票：
+//     最高票只有一人 → ELIMINATED；平票 → TIEBREAK（加賽後又平票可以選「這輪沒有人出局」→ DESCRIBING）
 //   VOTING → ELIMINATED →（白板出局且規則開啟）BLANK_GUESS
 //   ELIMINATED / BLANK_GUESS → 有人贏 RESULT ／ 還沒結束 DESCRIBING
 //   RESULT → DEALING（再來一局）／ SETUP
@@ -23,7 +25,7 @@ const FLOW = {
   DEALING: ['DESCRIBING'],
   DESCRIBING: ['VOTING'],
   VOTING: ['TIEBREAK', 'ELIMINATED', 'DESCRIBING'],
-  TIEBREAK: ['VOTING'],
+  TIEBREAK: ['VOTING', 'DESCRIBING'],
   ELIMINATED: ['BLANK_GUESS', 'RESULT', 'DESCRIBING'],
   BLANK_GUESS: ['RESULT', 'DESCRIBING'],
   RESULT: ['DEALING', 'SETUP'],
@@ -106,8 +108,20 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
     game.round = round;
     game.starter = starter;
     game.speak = { order: G.speakingOrder(game.players, starter), pos: 0 };
-    game.vote = { restrict: null, ties: 0 };
+    game.vote = newVote(game, null, 0);
     game.tie = null;
+  }
+
+  function newVote(game, restrict, ties) {
+    return { restrict, ties, order: G.voterOrder(game.players, game.starter), ballots: [] };
+  }
+
+  /** 舊存檔沒有投票紀錄時補上。 */
+  function ensureVote(game) {
+    if (!Array.isArray(game.vote.order) || !Array.isArray(game.vote.ballots)) {
+      game.vote = newVote(game, game.vote.restrict || null, game.vote.ties || 0);
+    }
+    return game.vote;
   }
 
   function toNextRound(next) {
@@ -204,10 +218,66 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
 
     startVoting() {
       need('DESCRIBING');
-      go('VOTING', (next) => { next.game.vote = { restrict: null, ties: 0 }; next.game.tie = null; });
+      go('VOTING', (next) => { next.game.vote = newVote(next.game, null, 0); next.game.tie = null; });
     },
 
     // ---- 投票 ----
+    /** 輪到的人點一個名字：算一票。最後一個人投完就自動開票。 */
+    castVote(target) {
+      const g = need('VOTING');
+      const before = clone(g);
+      const v = ensureVote(before);
+      if (v.ballots.length >= v.order.length) throw new Error('大家都投完了');
+      const voter = v.order[v.ballots.length];
+      if (!G.voteChoices(g.players, voter, v.restrict).includes(target)) throw new Error('不能投這個人');
+      const ballots = [...v.ballots, { voter, target }];
+      if (ballots.length < v.order.length) {
+        edit((next) => { next.game.vote = { ...v, ballots }; });
+        return null;
+      }
+      // 開票
+      const candidates = v.restrict ? v.restrict.slice()
+        : G.alivePlayers(g.players).map((p) => p.id);
+      const t = G.tallyVotes(ballots, candidates);
+      before.undo = null; // 復原時回到「最後一票投下之前」
+      if (t.top.length === 1) {
+        const id = t.top[0];
+        go('ELIMINATED', (next) => {
+          const ng = next.game;
+          ng.vote = { ...v, ballots };
+          ng.undo = { screen: 'VOTING', game: before, name: ng.players[id].name };
+          ng.players = G.eliminate(ng.players, id, ng.round);
+          ng.lastOut = { id, round: ng.round, votes: t.max, counts: t.counts };
+          ng.tie = null;
+        });
+      } else {
+        go('TIEBREAK', (next) => {
+          const ng = next.game;
+          ng.vote = { ...v, ballots };
+          ng.tie = {
+            pool: t.top,
+            selected: t.top.slice(),
+            // 第一次平票直接進加賽；加賽後又平票，先問要再加賽還是這輪沒有人出局
+            phase: v.ties >= 1 ? 'decide' : 'speak',
+            order: G.tieOrder(ng.players, t.top, ng.starter),
+            pos: 0,
+            counts: t.counts,
+            max: t.max,
+            back: before.vote,
+          };
+        });
+      }
+      return t;
+    },
+
+    /** 上一票投錯了：收回最後一票，換那個人重投。 */
+    undoVote() {
+      const g = need('VOTING');
+      const v = ensureVote(clone(g));
+      if (!v.ballots.length) return;
+      edit((next) => { next.game.vote = { ...v, ballots: v.ballots.slice(0, -1) }; });
+    },
+
     confirmOut(id) {
       const g = need('VOTING');
       const p = g.players[id];
@@ -279,15 +349,33 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
       if (g.tie.phase !== 'speak') throw new Error('還沒選好平票的人');
       go('VOTING', (next) => {
         const ng = next.game;
-        ng.vote = { restrict: ng.tie.order.slice(), ties: ng.vote.ties + 1 };
+        ng.vote = newVote(ng, ng.tie.order.slice(), (ng.vote.ties || 0) + 1);
         ng.tie = null;
       });
     },
 
+    /** 加賽後又平票：再加賽一次（平票的人再各說一句）。 */
+    tieAgain() {
+      const g = need('TIEBREAK');
+      if (g.tie.phase !== 'decide') return;
+      edit((next) => { next.game.tie.phase = 'speak'; next.game.tie.pos = 0; });
+    },
+
+    /** 加賽後又平票：這輪沒有人出局，直接下一輪。 */
+    tieSkip() {
+      const g = need('TIEBREAK');
+      if (!(g.vote.ties >= 1)) throw new Error('只有加賽後又平票才能跳過這輪');
+      go('DESCRIBING', (next) => toNextRound(next));
+    },
+
     /** 按錯平票：回投票，什麼都不變。 */
     tieCancel() {
-      need('TIEBREAK');
-      go('VOTING', (next) => { next.game.tie = null; });
+      const g = need('TIEBREAK');
+      go('VOTING', (next) => {
+        // 開票結果是平票：回去改最後一票
+        if (g.tie && g.tie.back) next.game.vote = g.tie.back;
+        next.game.tie = null;
+      });
     },
 
     // ---- 出局 ----

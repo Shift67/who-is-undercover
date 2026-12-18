@@ -184,6 +184,32 @@ export function tieOrder(players, candidateIds, starterId) {
   return order;
 }
 
+// ---------- 投票 ----------
+
+/** 這一輪誰要投票：所有存活的人，從本輪起始者開始依座位順時針。 */
+export function voterOrder(players, starterId) {
+  return speakingOrder(players, starterId);
+}
+
+/** 這位投票者可以投誰：存活、不是自己；加賽時只能投平票的人。 */
+export function voteChoices(players, voterId, restrict = null) {
+  return players
+    .filter((p) => p.alive && p.id !== voterId && (!restrict || restrict.includes(p.id)))
+    .map((p) => p.id);
+}
+
+/**
+ * 開票。ballots：[{ voter, target }]；candidates：可以被投的人（依座位順序）。
+ * 回傳 { counts: [{ id, votes }]（依座位順序，只列候選人）, max, top: 最高票的人 }。
+ * top 只有一個人就是他出局；兩個人以上就是平票。
+ */
+export function tallyVotes(ballots, candidates) {
+  const counts = candidates.map((id) => ({ id, votes: ballots.filter((b) => b.target === id).length }));
+  const max = counts.reduce((m, c) => Math.max(m, c.votes), 0);
+  const top = counts.filter((c) => c.votes === max).map((c) => c.id);
+  return { counts, max, top };
+}
+
 // ---------- 出局與勝負 ----------
 
 export function eliminate(players, id, round) {

@@ -107,13 +107,13 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
   function setupRound(game, round, starter) {
     game.round = round;
     game.starter = starter;
-    game.speak = { order: G.speakingOrder(game.players, starter), pos: 0 };
+    game.speak = { order: G.speakingOrder(game.players, starter, ringOf(game)), pos: 0 };
     game.vote = newVote(game, null, 0);
     game.tie = null;
   }
 
   function newVote(game, restrict, ties) {
-    return { restrict, ties, order: G.voterOrder(game.players, game.starter), ballots: [] };
+    return { restrict, ties, order: G.voterOrder(game.players, game.starter, ringOf(game)), ballots: [] };
   }
 
   /** 舊存檔沒有投票紀錄時補上。 */
@@ -126,7 +126,7 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
 
   function toNextRound(next) {
     const g = next.game;
-    setupRound(g, g.round + 1, G.nextRoundStarter(g.players, g.starter));
+    setupRound(g, g.round + 1, G.nextRoundStarter(g.players, g.starter, ringOf(g)));
   }
 
   /** 出局（或白板猜錯）之後：判定勝負，有人贏就結算，沒有就下一輪。 */
@@ -140,11 +140,20 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
     return 'DESCRIBING';
   }
 
-  function newGame({ names, counts, rules, words }) {
+  /** 座位順序（依角度順時針）。 */
+  function ringOf(game) {
+    return Array.isArray(game.angles) && game.angles.length === game.players.length
+      ? G.ringOrder(game.angles) : null;
+  }
+
+  function newGame({ names, counts, rules, words, angles }) {
     const players = G.assignRoles(names, counts, randInt);
+    const okAngles = Array.isArray(angles) && angles.length === players.length
+      && angles.every((a) => Number.isFinite(a));
     return {
       id: Date.now(),
       players,
+      angles: okAngles ? angles.map(G.normAngle) : G.evenAngles(players.length),
       words: { ...words },
       rules: { ...rules },
       counts: { undercover: counts.undercover, blank: counts.blank },
@@ -177,6 +186,7 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
         counts: g.counts,
         rules: g.rules,
         words,
+        angles: g.angles,
       };
       go('DEALING', (next) => { next.game = newGame(opts); });
     },
@@ -221,6 +231,28 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
       go('VOTING', (next) => { next.game.vote = newVote(next.game, null, 0); next.game.tie = null; });
     },
 
+    // ---- 座位 ----
+    /**
+     * 玩的時候在圓桌上拖動某個人，調整他實際坐的位置。
+     * 順序變了：這一輪還沒說的人照新順序，目前輪到的人不變。
+     */
+    moveSeat(id, angle) {
+      const g = need('DESCRIBING');
+      if (!g.players[id] || !Number.isFinite(angle)) return;
+      edit((next) => {
+        const ng = next.game;
+        if (!Array.isArray(ng.angles) || ng.angles.length !== ng.players.length) ng.angles = G.evenAngles(ng.players.length);
+        ng.angles[id] = G.normAngle(angle);
+        const ring = ringOf(ng);
+        const done = ng.speak.order.slice(0, ng.speak.pos);
+        const current = ng.speak.order[ng.speak.pos];
+        // 已經說過的人保持原樣，後面的人照新座位、從目前這位往後排
+        const rest = G.speakingOrder(ng.players, current, ring).filter((pid) => !done.includes(pid));
+        ng.speak.order = [...done, ...rest];
+        // 下一輪從誰開始：依新座位，起始者不變
+      });
+    },
+
     // ---- 投票 ----
     /** 輪到的人點一個名字：算一票。最後一個人投完就自動開票。 */
     castVote(target, at = null) {
@@ -263,7 +295,7 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
             selected: t.top.slice(),
             // 第一次平票直接進加賽；加賽後又平票，先問要再加賽還是這輪沒有人出局
             phase: v.ties >= 1 ? 'decide' : 'speak',
-            order: G.tieOrder(ng.players, t.top, ng.starter),
+            order: G.tieOrder(ng.players, t.top, ng.starter, ringOf(ng)),
             pos: 0,
             counts: t.counts,
             max: t.max,
@@ -336,7 +368,7 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
       edit((next) => {
         const t = next.game.tie;
         t.phase = 'speak';
-        t.order = G.tieOrder(next.game.players, t.selected, next.game.starter);
+        t.order = G.tieOrder(next.game.players, t.selected, next.game.starter, ringOf(next.game));
         t.pos = 0;
       });
     },

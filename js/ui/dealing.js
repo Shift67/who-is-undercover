@@ -11,6 +11,7 @@
 import { h, topbar, nameStyle } from './dom.js';
 import { BLANK } from '../game.js';
 import { playSound } from '../audio.js';
+import { seatDots } from './seatmap.js';
 
 const BLACKOUT_MS = 600;
 
@@ -66,7 +67,8 @@ export function mount(root, ctx) {
       topbar(ctx, progress(g)),
       h('div', { class: 'stage handoff' },
         h('p', { class: 'handoff-lead' }, '把平板交給'),
-        nameEl),
+        nameEl,
+        Array.isArray(g.angles) && g.angles.length === g.players.length ? seatDots(g.angles, i) : null),
       h('div', { class: 'actions' },
         h('button', {
           type: 'button',

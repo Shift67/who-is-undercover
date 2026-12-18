@@ -3,7 +3,7 @@
 
 import { load, save } from './storage.js';
 import {
-  MAX_PLAYERS, MIN_PLAYERS, clampPlayers, cleanName, defaultName, suggestRoles,
+  MAX_PLAYERS, MIN_PLAYERS, clampPlayers, cleanName, defaultName, suggestRoles, evenAngles, normAngle,
 } from './game.js';
 import { CATEGORIES } from './words.js';
 
@@ -18,7 +18,9 @@ export function defaultSettings() {
     undercover: sug.undercover,
     blank: sug.blank,
     rolesManual: false,
-    rules: { reveal: false, blankGuess: true, timer: 0, sound: true },
+    rules: { reveal: false, blankGuess: true, timer: 0, sound: true, faceOut: true },
+    // 座位：每個人坐在平板的哪個方向（角度），長度跟人數一樣
+    angles: evenAngles(count),
     categories: CATEGORIES.slice(),
     wordMode: 'mix',
   };
@@ -51,7 +53,11 @@ export function sanitizeSettings(raw) {
     rules.blankGuess = bool(raw.rules.blankGuess, d.rules.blankGuess);
     rules.timer = TIMER_OPTIONS.includes(raw.rules.timer) ? raw.rules.timer : d.rules.timer;
     rules.sound = bool(raw.rules.sound, d.rules.sound);
+    rules.faceOut = bool(raw.rules.faceOut, d.rules.faceOut);
   }
+  const angles = Array.isArray(raw.angles) && raw.angles.length === count
+    && raw.angles.every((a) => Number.isFinite(a))
+    ? raw.angles.map(normAngle) : evenAngles(count);
   let categories = Array.isArray(raw.categories)
     ? CATEGORIES.filter((c) => raw.categories.includes(c))
     : d.categories;
@@ -65,6 +71,7 @@ export function sanitizeSettings(raw) {
     blank: rolesManual ? int(raw.blank, 0, MAX_PLAYERS, sug.blank) : sug.blank,
     rolesManual,
     rules,
+    angles,
     categories,
     wordMode: raw.wordMode === 'custom' ? 'custom' : 'mix',
   };

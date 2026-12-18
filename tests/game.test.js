@@ -634,6 +634,40 @@ test('投票：加賽後又平票 → 選「這輪沒有人出局」或「再加
   assert.equal(s.get().game.players.filter((p) => !p.alive).length, 0, '這輪沒有人出局');
 });
 
+test('座位：平均一圈從下方開始、依角度排順序、太近的會推開', () => {
+  assert.deepEqual(G.evenAngles(4), [180, 270, 0, 90]);
+  assert.deepEqual(G.ringOrder([180, 300, 30, 90]), [0, 1, 2, 3]);
+  assert.deepEqual(G.ringOrder([180, 90, 270]), [0, 2, 1], '順時針：下方 → 左邊 → 上方 → 右邊');
+  // 一圈上相鄰兩人的間隔（順時針，依原本的順序）
+  const gaps = (angles, order) => order.map((id, i) => G.normAngle(angles[order[(i + 1) % order.length]] - angles[id]));
+  const spread = G.spreadAngles([180, 182, 184, 0], 30);
+  assert.ok(gaps(spread, [0, 1, 2, 3]).every((g) => g >= 29.9), `間隔至少 30°：${spread}`);
+  assert.ok(gaps(spread, [0, 1, 2, 3]).reduce((a, b) => a + b, 0) < 360.1, '推開後一圈的順序不變');
+  const raw = Array(12).fill(180).map((a, i) => a + i);
+  const tooMany = G.spreadAngles(raw, 40);
+  assert.ok(gaps(tooMany, G.ringOrder(raw)).every((g) => g >= 29.9), '放不下時平均分配');
+  // 座位順序決定發言順序
+  const players = [0, 1, 2, 3].map((id) => ({ id, name: `p${id}`, alive: true }));
+  assert.deepEqual(G.speakingOrder(players, 1, [0, 2, 1, 3]), [1, 3, 0, 2]);
+  assert.equal(G.nextAliveAfter(players, 2, [0, 2, 1, 3]), 1);
+});
+
+test('座位：玩的時候移動座位，目前輪到的人不變，後面的人照新座位', () => {
+  const s = newStore(61);
+  s.actions.startGame({ names: names(6), counts: { undercover: 1, blank: 1 }, rules: rules(), words, angles: G.evenAngles(6) });
+  dealAll(s);
+  const g = s.get().game;
+  assert.equal(g.angles.length, 6);
+  const [cur, , , , , last] = g.speak.order;
+  s.actions.moveSeat(last, g.angles[cur] + 20);
+  const g2 = s.get().game;
+  assert.equal(g2.speak.order[0], cur);
+  assert.equal(g2.speak.order[1], last);
+  assert.equal(new Set(g2.speak.order).size, 6);
+  speakAll(s);
+  assert.equal(s.get().game.vote.order[1], last, '投票順序也照新座位');
+});
+
 test('壞掉的存檔會回到設定畫面', () => {
   assert.equal(sanitizeState(null).screen, 'SETUP');
   assert.equal(sanitizeState({ v: 1, screen: 'VOTING', game: { players: 'x' } }).screen, 'SETUP');

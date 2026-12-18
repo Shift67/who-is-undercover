@@ -78,6 +78,7 @@ js/settings.js         設定的預設值與清理
 js/audio.js            Web Audio 短音（不載入音檔）
 js/device.js           Wake Lock、震動、防縮放與防長按選單
 js/ui/*.js             每個畫面一個檔案
+js/ui/seatmap.js       座位圖：每個人坐在平板的哪個方向，可以拖動調整，名字轉向坐的人
 data/words.json        詞庫
 fonts/                 霞鶩文楷 TC Bold、Noto Sans TC 的子集（SIL OFL 授權）
 icons/                 主畫面圖示

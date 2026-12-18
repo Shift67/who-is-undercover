@@ -132,11 +132,76 @@ export function alivePlayers(players) {
   return players.filter((p) => p.alive);
 }
 
+// ---------- 座位 ----------
+// 座位用角度表示：平板平放在桌子中間，0° 是螢幕上方，順時針增加（90° 右邊、180° 下方、270° 左邊）。
+// 預設第 1 位坐在螢幕下方（拿著平板設定的人），其他人順時針平均排開。
+// ring：依座位順時針排好的玩家 id；沒有給就用 id 順序。
+
+export const SEAT_START = 180;
+
+export function normAngle(a) {
+  return ((a % 360) + 360) % 360;
+}
+
+/** n 個人平均坐一圈，第 1 位在螢幕下方。 */
+export function evenAngles(n) {
+  return Array.from({ length: n }, (_, i) => normAngle(SEAT_START + (i * 360) / n));
+}
+
+/** 從螢幕下方開始順時針量的角度，用來排座位順序。 */
+export function seatKey(a) {
+  return normAngle(a - SEAT_START);
+}
+
+/** 依角度排出順時針的座位順序（玩家 id）。 */
+export function ringOrder(angles) {
+  return angles.map((a, id) => id).sort((x, y) => seatKey(angles[x]) - seatKey(angles[y]) || x - y);
+}
+
+/**
+ * 角度太近的人往兩邊推開（不改變順序），讓名字不會疊在一起。
+ * minGap 太大放不下時，自動改成平均分配。
+ */
+export function spreadAngles(angles, minGap) {
+  const n = angles.length;
+  if (n < 2) return angles.slice();
+  const gap = Math.min(minGap, 360 / n);
+  const order = ringOrder(angles);
+  // 依順序展開成遞增的數列（從第一個人量起）
+  const base = seatKey(angles[order[0]]);
+  let pos = order.map((id) => seatKey(angles[id]) - base);
+  for (let it = 0; it < 200; it++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const a = pos[i];
+      const b = j === 0 ? pos[0] + 360 : pos[j];
+      const d = b - a;
+      if (d < gap - 0.01) {
+        const push = (gap - d) / 2;
+        pos[i] -= push;
+        if (j === 0) pos[0] += push; else pos[j] += push;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  const out = angles.slice();
+  order.forEach((id, i) => { out[id] = normAngle(pos[i] + base + SEAT_START); });
+  return out;
+}
+
+function ringOf(players, ring) {
+  return ring && ring.length === players.length ? ring : players.map((p) => p.id);
+}
+
 /** 從 fromId 的下一個座位開始（順時針）找第一個存活者；找不到就回傳 null。 */
-export function nextAliveAfter(players, fromId) {
-  const n = players.length;
+export function nextAliveAfter(players, fromId, ring = null) {
+  const r = ringOf(players, ring);
+  const n = r.length;
+  const at = r.indexOf(fromId);
   for (let step = 1; step <= n; step++) {
-    const p = players[(fromId + step) % n];
+    const p = players[r[(at + step) % n]];
     if (p.alive) return p.id;
   }
   return null;
@@ -157,28 +222,32 @@ export function pickFirstSpeaker(players, avoidName = null, randInt = cryptoRand
 }
 
 /** 之後每輪：從上一輪起始者的下一位存活者開始。 */
-export function nextRoundStarter(players, prevStarterId) {
-  return nextAliveAfter(players, prevStarterId);
+export function nextRoundStarter(players, prevStarterId, ring = null) {
+  return nextAliveAfter(players, prevStarterId, ring);
 }
 
 /** 從 starterId 開始，依座位順時針排出存活者。starter 自己若已出局，就從他後面的存活者開始。 */
-export function speakingOrder(players, starterId) {
-  const n = players.length;
+export function speakingOrder(players, starterId, ring = null) {
+  const r = ringOf(players, ring);
+  const n = r.length;
+  const at = Math.max(0, r.indexOf(starterId));
   const order = [];
   for (let step = 0; step < n; step++) {
-    const p = players[(starterId + step) % n];
+    const p = players[r[(at + step) % n]];
     if (p.alive) order.push(p.id);
   }
   return order;
 }
 
 /** 平票加賽的說話順序：從本輪起始者開始，依座位順序只排平票的人。 */
-export function tieOrder(players, candidateIds, starterId) {
+export function tieOrder(players, candidateIds, starterId, ring = null) {
   const set = new Set(candidateIds);
-  const n = players.length;
+  const r = ringOf(players, ring);
+  const n = r.length;
+  const at = Math.max(0, r.indexOf(starterId));
   const order = [];
   for (let step = 0; step < n; step++) {
-    const id = (starterId + step) % n;
+    const id = r[(at + step) % n];
     if (set.has(id)) order.push(id);
   }
   return order;
@@ -187,8 +256,8 @@ export function tieOrder(players, candidateIds, starterId) {
 // ---------- 投票 ----------
 
 /** 這一輪誰要投票：所有存活的人，從本輪起始者開始依座位順時針。 */
-export function voterOrder(players, starterId) {
-  return speakingOrder(players, starterId);
+export function voterOrder(players, starterId, ring = null) {
+  return speakingOrder(players, starterId, ring);
 }
 
 /** 這位投票者可以投誰：存活、不是自己；加賽時只能投平票的人。 */

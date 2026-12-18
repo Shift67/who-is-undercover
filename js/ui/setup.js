@@ -8,6 +8,8 @@ import {
 import { CATEGORIES, poolProblem } from '../words.js';
 import { cleanWord, CUSTOM_WORD_MAX } from '../settings.js';
 import { initAudio } from '../audio.js';
+import { createSeatMap } from './seatmap.js';
+import { evenAngles, ringOrder, normAngle } from '../game.js';
 
 const CURTAIN_MS = 180;
 
@@ -106,12 +108,47 @@ export function mount(root, ctx) {
 
   const namesList = h('ol', { class: 'names' });
 
+  // ---------- 座位圖 ----------
+  // 平板平放在桌子中間：每個點是一個人，拖到他實際坐的方向。拖過別人，名字清單的順序也跟著改。
+  if (!Array.isArray(s.angles) || s.angles.length !== s.count) s.angles = evenAngles(s.count);
+  const seatMap = createSeatMap({
+    editable: true,
+    label: '座位圖（拖動調整每個人坐的位置）',
+    center: h('div', null,
+      h('div', { class: 'tablet-icon', 'aria-hidden': 'true' }, '平板'),
+      h('p', { class: 'tablet-icon-note' }, '平放在桌子中間')),
+    onMove: (i, angle) => moveSeat(i, angle),
+  });
+  const seatBox = h('div', { class: 'seat-setup' }, seatMap.el);
+
+  function paintSeats() {
+    seatMap.set({
+      names: visibleNames().map((n, i) => cleanName(n) || fillEmptyName(visibleNames(), i)),
+      angles: s.angles,
+      faceOut: s.rules.faceOut !== false,
+    });
+  }
+
+  function moveSeat(i, angle) {
+    const angles = s.angles.slice();
+    angles[i] = normAngle(angle);
+    // 依新位置重新排順序（從螢幕下方開始順時針）
+    const order = ringOrder(angles);
+    const vis = visibleNames();
+    s.names = [...order.map((k) => vis[k]), ...s.names.slice(s.count)];
+    s.angles = order.map((k) => angles[k]);
+    save();
+    renderNames();
+    refresh();
+  }
+
   function visibleNames() {
     return s.names.slice(0, s.count);
   }
 
   function setCount(n) {
     s.count = n;
+    s.angles = evenAngles(n); // 人數變了，重新平均排一圈
     // 加回來的名字如果跟現有的撞名，換成預設名
     const vis = visibleNames();
     for (let i = 0; i < vis.length; i++) {
@@ -299,6 +336,12 @@ export function mount(root, ctx) {
         onChange: (v) => { s.rules.timer = v; save(); },
       })),
     toggleRow({
+      title: '名字轉向每個人',
+      desc: '平板平放在桌子中間時，名字會轉向坐在那一邊的人，不用轉平板。',
+      value: s.rules.faceOut !== false,
+      onChange: (v) => { s.rules.faceOut = v; save(); paintSeats(); },
+    }),
+    toggleRow({
       title: '提示音',
       desc: '計時到、出局、結算時發出短短一聲。',
       value: s.rules.sound,
@@ -472,6 +515,7 @@ export function mount(root, ctx) {
       const dupEarlier = vis[i] && vis.lastIndexOf(vis[i]) !== i;
       inp.classList.toggle('is-dup', !!(dup || dupEarlier));
     });
+    paintSeats();
     const c = check();
     startBtn.disabled = !c.ok;
     reason.textContent = c.ok ? '' : c.reason;
@@ -485,6 +529,10 @@ export function mount(root, ctx) {
         countStepper.el,
         h('p', { class: 'field-hint' }, '照實際坐的位置，順時針排好。按住右邊的把手可以拖曳調整。'),
         namesList),
+      h('section', { class: 'section', 'aria-labelledby': 'sec-seats' },
+        h('h2', { class: 'section-title', id: 'sec-seats' }, '座位'),
+        h('p', { class: 'field-hint' }, '把平板平放在桌子中間，拖動名字到每個人實際坐的位置。拖過別人，順序會跟著改。'),
+        seatBox),
       h('section', { class: 'section', 'aria-labelledby': 'sec-roles' },
         h('h2', { class: 'section-title', id: 'sec-roles' }, '角色'),
         h('div', { class: 'role-steppers' },
@@ -510,6 +558,7 @@ export function mount(root, ctx) {
   refresh();
 
   return {
+    destroy: () => seatMap.destroy(),
     update: () => refresh(),
     wordsLoaded: () => refresh(),
   };

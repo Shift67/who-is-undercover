@@ -1208,15 +1208,30 @@ html[data-stage="dark"] body {
   z-index: 1;
   width: var(--seat-w, 120px);
   padding: 8px 6px;
+  font-size: var(--seat-font, 20px);
   border-radius: 3px;
   background: var(--paper);
   box-shadow: 0 2px 8px rgba(17, 17, 17, 0.09);
-  font-size: 20px;
   line-height: 1.2;
   text-align: center;
   word-break: break-all;
-  transform: translate(-50%, -50%) translate(var(--dx, 0px), var(--dy, 0px)) scale(var(--s, 1));
+  transform: translate(var(--x, 0px), var(--y, 0px)) translate(-50%, -50%) rotate(var(--r, 0deg)) scale(var(--s, 1));
   transition: transform 250ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.seat.is-dragging {
+  z-index: 5;
+  --s: 1.12;
+  box-shadow: 0 8px 22px rgba(17, 17, 17, 0.18);
+  transition: none;
+}
+
+.seatmap.is-dragging .seat,
+.seatmap.is-settling .seat,
+.seatmap.is-settling .seat::before,
+.seatmap.is-settling .seat-name,
+.seatmap.is-settling .seat-name-on {
+  transition: none;
 }
 
 /* 鈷藍底用疊一層再淡入，字用兩層交叉淡入：換人時只動 transform 和 opacity */
@@ -1279,12 +1294,153 @@ html[data-stage="dark"] body {
   background: rgba(250, 250, 247, 0.6);
 }
 
-.ring-center {
+/* 座位圖：桌子、中間、桌邊的紙片 */
+.ring > .seatmap {
+  position: absolute;
+  inset: 0;
+}
+
+.seatmap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.seatmap-table {
   position: absolute;
   left: 50%;
   top: 50%;
-  z-index: 1;
   transform: translate(-50%, -50%);
+  border: 1.5px solid var(--line);
+  border-radius: 50%;
+}
+
+.seatmap-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.seatmap-seats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.seatmap.is-editable .seat {
+  touch-action: none;
+  cursor: grab;
+}
+
+.seatmap.is-editable .seat:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ring-middle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ring-middle .table-mark {
+  position: absolute;
+}
+
+/* 中間的「輪到 ○○○」：轉向輪到的人 */
+.ring-center {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  transform: rotate(var(--rot, 0deg)) scale(var(--cs, 1));
+  transition: transform 250ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.ring-hint {
+  margin-top: 4px;
+  font-size: 15px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* 交接畫面：小座位圖，下一個拿平板的人那一點亮起來 */
+.seat-dots {
+  position: relative;
+  width: 116px;
+  height: 116px;
+  margin: 36px auto 0;
+}
+
+.seat-dots > i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+}
+
+.seat-dots-table {
+  width: 92px;
+  height: 92px;
+  margin: -46px 0 0 -46px;
+  border: 1.5px solid #333333;
+  border-radius: 50%;
+}
+
+.seat-dot {
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: #4A4A4A;
+  transform: translate(var(--x), var(--y));
+}
+
+.seat-dot.is-target {
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  background: #FFFFFF;
+}
+
+/* 設定頁：座位圖 */
+.seat-setup {
+  position: relative;
+  width: 100%;
+  max-width: 560px;
+  aspect-ratio: 1 / 1;
+  margin: 8px auto 0;
+}
+
+.tablet-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 84px;
+  height: 112px;
+  border: 2px solid var(--out);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.tablet-icon::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 7px;
+  width: 28px;
+  height: 3px;
+  margin-left: -14px;
+  border-radius: 2px;
+  background: var(--out);
+}
+
+.tablet-icon-note {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--muted);
   text-align: center;
 }
 
@@ -2123,7 +2279,6 @@ html[data-stage="dark"] body {
   }
 
   .seat {
-    font-size: 15px;
     padding: 6px 4px;
   }
 

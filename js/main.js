@@ -102,6 +102,7 @@ const ctx = {
       counts: { undercover: settings.undercover, blank: settings.blank },
       rules: { ...settings.rules },
       words,
+      angles: settings.angles.slice(0, settings.count),
     });
   },
 

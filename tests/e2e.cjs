@@ -55,10 +55,25 @@ async function newPage(browser, viewport = IPAD, opts = {}) {
     serviceWorkers: opts.sw ? 'allow' : 'block',
     reducedMotion: opts.reducedMotion || 'no-preference',
   });
+  // /ev.js 由外部部署，這裡用替身：'log' 記錄每次呼叫（預設），'missing' 載入失敗，'throw' 呼叫就出錯
+  const ev = opts.ev || 'log';
+  await context.route(/\/ev\.js(\?.*)?$/, (route) => {
+    if (ev === 'missing') return route.abort();
+    const body = ev === 'throw'
+      ? 'window.__ev = function () { throw new Error("ev"); };'
+      : 'window.__evLog = JSON.parse(sessionStorage.getItem("evLog") || "[]");'
+        + 'window.__ev = function () { window.__evLog.push([].slice.call(arguments));'
+        + ' sessionStorage.setItem("evLog", JSON.stringify(window.__evLog)); };';
+    return route.fulfill({ status: 200, contentType: 'text/javascript', body });
+  });
   const page = await context.newPage();
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error') page.errors.push(m.text()); });
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    if (ev === 'missing' && /\/ev\.js/.test(m.location().url || '')) return; // 故意讓它載入失敗
+    page.errors.push(m.text());
+  });
   await page.goto(BASE);
   await page.waitForSelector('.screen');
   return page;
@@ -177,7 +192,7 @@ async function voteRound(page, pick) {
 
 /** 讓 name 得最高票出局：其他人都投他，他自己投別人。 */
 async function vote(page, name) {
-  await voteRound(page, (voter, choices) => (voter === name ? choices[0] : name));
+  await voteRound(page, (voter, choices) => (voter === name ? choices.find((c) => c !== name) : name));
   await page.waitForSelector('.screen-eliminated');
 }
 
@@ -1348,6 +1363,65 @@ function namesWithRole(st, role) {
     assert.equal(fontsOk, true, '離線時字型也要在');
     await page.context().close();
   });
+
+  // 3 人局玩到分出勝負：把臥底投出局
+  async function playOneGame(page) {
+    await dealAll(page);
+    const st = await state(page);
+    await describeAll(page);
+    await vote(page, namesWithRole(st, 'undercover')[0]);
+    await continueOut(page);
+    await page.waitForSelector('.screen-result');
+  }
+  const evLog = (page) => page.evaluate(() => window.__evLog || []);
+
+  await check('遊玩事件：start、complete（同一局只送一次）、replay，只送事件名稱', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(3, 1, 0, { reveal: true }));
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await page.waitForSelector('.screen-setup');
+    assert.deepEqual(await evLog(page), [], '還沒開始不送');
+    await startFromSetup(page);
+    assert.deepEqual(await evLog(page), [['start']]);
+    await playOneGame(page);
+    assert.deepEqual(await evLog(page), [['start'], ['complete']]);
+    // 在結算重新整理，不重送 complete
+    await page.reload();
+    await page.waitForSelector('.screen-result');
+    assert.deepEqual(await evLog(page), [['start'], ['complete']]);
+    // 同一次造訪第二次進發詞：replay
+    await page.getByRole('button', { name: '同一批人再來一局' }).click();
+    await page.waitForSelector('.screen-dealing .handoff-name');
+    assert.deepEqual(await evLog(page), [['start'], ['complete'], ['replay']]);
+    await playOneGame(page);
+    // 回設定再開始，也算 replay
+    await page.getByRole('button', { name: '回設定' }).click();
+    await page.waitForSelector('.screen-setup');
+    await startFromSetup(page);
+    assert.deepEqual(await evLog(page), [['start'], ['complete'], ['replay'], ['complete'], ['replay']]);
+    // 提前結束這局不算完成
+    await page.getByRole('button', { name: '選單' }).click();
+    await page.getByRole('button', { name: '結束這局' }).click();
+    await page.locator('.dialog').getByRole('button', { name: '結束這局' }).click();
+    await page.waitForSelector('.screen-result');
+    assert.equal((await evLog(page)).filter(([n]) => n === 'complete').length, 2);
+    assert.deepEqual(page.errors, []);
+    await page.context().close();
+  });
+
+  for (const mode of ['missing', 'throw']) {
+    await check(`ev.js ${mode === 'missing' ? '載入失敗' : '呼叫出錯'}時遊戲照常能玩`, async () => {
+      const page = await newPage(browser, IPAD, { ev: mode });
+      await seed(page, settings(3, 1, 0));
+      await startFromSetup(page);
+      await playOneGame(page);
+      await page.getByRole('button', { name: '同一批人再來一局' }).click();
+      await page.waitForSelector('.screen-dealing .handoff-name');
+      assert.deepEqual(page.errors, []);
+      await page.context().close();
+    });
+  }
 
   await browser.close();
   const failed = results.filter(([ok]) => !ok);

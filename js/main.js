@@ -7,6 +7,7 @@ import {
 import { loadWords, buildPool, pickPair, loadRecent, saveRecent } from './words.js';
 import { cleanName } from './game.js';
 import { initAudio, playSound } from './audio.js';
+import { trackDeal } from './track.js';
 import { installGuards, keepAwake } from './device.js';
 import { h } from './ui/dom.js';
 import { openMenu } from './ui/menu.js';
@@ -104,6 +105,7 @@ const ctx = {
       words,
       angles: settings.angles.slice(0, settings.count),
     });
+    if (store.get().screen === 'DEALING') trackDeal();
   },
 
   /** 結算頁「同一批人再來一局」：重新抽詞、重新分配身分，直接進發詞。 */
@@ -112,6 +114,7 @@ const ctx = {
     const words = pickWords();
     if (!words) { actions.quitToSetup(); return; }
     actions.replay(words);
+    if (store.get().screen === 'DEALING') trackDeal();
   },
 };
 

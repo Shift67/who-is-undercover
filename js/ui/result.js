@@ -3,6 +3,7 @@
 
 import { h } from './dom.js';
 import { ROLE_LABEL, BLANK, CIVILIAN, UNDERCOVER, isWinner } from '../game.js';
+import { trackComplete } from '../track.js';
 
 const TITLE = {
   [CIVILIAN]: '平民勝',
@@ -18,6 +19,8 @@ export function mount(root, ctx) {
   if (r.winner === BLANK) sub = `${g.players[r.blankId].name} 猜中了平民的詞`;
   else if (r.winner === UNDERCOVER) sub = g.counts.blank > 0 ? '臥底和白板一起贏' : '';
   else if (r.winner === 'ended') sub = '沒有分出勝負，答案如下';
+  // 有分出勝方才算完成一局；從選單「結束這局」提前結束的不算
+  if (r.winner !== 'ended') trackComplete(g.id);
 
   // 進場：勝方字 → 兩張紙條依序展開 → 名單一行一行淡入（每行間隔 40ms）
   const ROWS_AT = 760;

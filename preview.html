@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>預覽：座位點與投票特效</title>
+<style>
+@font-face { font-family: "LXGW WenKai TC"; src: url("fonts/lxgw-wenkai-tc-bold.woff2") format("woff2"); font-weight: 700; }
+@font-face { font-family: "Noto Sans TC"; src: url("fonts/noto-sans-tc.woff2") format("woff2"); font-weight: 400 700; }
+:root {
+  --ink: #111111; --muted: #8A8A8A; --line: #E5E5E5; --paper: #FAFAF7; --accent: #2F4BFF; --out: #BDBDBD;
+  --ui: "Noto Sans TC", -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --card: "LXGW WenKai TC", "Kaiti TC", "BiauKai", serif;
+}
+* { box-sizing: border-box; }
+html { touch-action: pan-x pan-y; }
+body { margin: 0; background: #fff; color: var(--ink); font-family: var(--ui); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+main { max-width: 760px; margin: 0 auto; padding: 20px 16px 80px; }
+h1 { font-size: 15px; letter-spacing: .12em; color: var(--muted); margin: 8px 0 4px; }
+h2 { font-size: 24px; margin: 32px 0 6px; }
+.note { color: var(--muted); font-size: 15px; margin: 0 0 12px; line-height: 1.6; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0; }
+button { font: inherit; color: inherit; }
+.btn { min-height: 48px; padding: 6px 16px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; font-size: 17px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.btn:active { background: #F5F5F5; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn:disabled { color: var(--out); }
+.seg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 12px; overflow: hidden; }
+.seg button { min-height: 44px; padding: 0 14px; border: 0; background: #fff; font-size: 16px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.step { display: inline-flex; align-items: center; border: 1.5px solid var(--line); border-radius: 12px; }
+.step button { width: 48px; height: 44px; border: 0; background: #fff; font-size: 22px; cursor: pointer; }
+.step span { min-width: 64px; text-align: center; font-weight: 700; font-size: 18px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 36px 0 0; }
+
+/* ---------- 座位圖 ---------- */
+.map { position: relative; width: min(100%, 600px); aspect-ratio: 1; margin: 8px auto 0; }
+.table { position: absolute; left: 50%; top: 50%; border: 1.5px solid var(--line); border-radius: 50%; transform: translate(-50%, -50%); }
+.center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
+.center-inner { transform: rotate(var(--rot, 0deg)); transition: transform 250ms cubic-bezier(.2,.8,.2,1); }
+.center .lead { font-size: 16px; color: var(--muted); }
+.center .who { font-size: clamp(34px, 9vw, 72px); font-weight: 700; color: var(--accent); line-height: 1.1; }
+/* 每個人是一組：以桌子中心為原點、整組轉到他坐的角度。所以線一定是垂直於圓周（往外）。 */
+.seat { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform: rotate(var(--a)); }
+.seat .dot { position: absolute; left: -7px; top: calc(-1 * var(--R) - 7px); width: 14px; height: 14px; border-radius: 50%; background: #555; }
+.seat .hit { position: absolute; left: -24px; top: calc(-1 * var(--R) - 24px); width: 48px; height: 48px; border-radius: 50%; touch-action: none; cursor: grab; }
+.seat .stem { position: absolute; left: -1px; top: calc(-1 * var(--R) - var(--L)); width: 2px; height: var(--L); background: #555; }
+.seat .label { position: absolute; left: 0; top: calc(-1 * var(--R) - var(--L)); touch-action: none; cursor: grab; }
+.seat .tag {
+  display: block; padding: 5px 10px; border-radius: 3px; background: var(--paper); box-shadow: 0 2px 8px rgba(17,17,17,.1);
+  font-size: var(--fs, 18px); font-weight: 700; white-space: nowrap; line-height: 1.2;
+  /* 名字的中心放在線的外側、再往外推半個標籤，所以不會蓋到線和點 */
+  transform: translate(-50%, -50%) translateY(calc(-1 * var(--ext, 14px))) rotate(var(--tr, 180deg));
+  transform-origin: 50% 50%;
+  transition: background-color 0s;
+}
+.seat.cur .dot, .seat.cur .stem { background: var(--accent); }
+.seat.cur .tag { background: var(--accent); color: #fff; }
+.seat.dragging .tag { box-shadow: 0 6px 18px rgba(17,17,17,.22); }
+.order { text-align: center; font-size: 15px; color: var(--muted); margin-top: 6px; min-height: 1.5em; }
+
+/* ---------- 投票 ---------- */
+.voter { text-align: center; margin-top: 12px; }
+.voter .lead { font-size: 16px; color: var(--muted); }
+.voter .name { font-size: 48px; font-weight: 700; color: var(--accent); line-height: 1.15; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin-top: 18px; padding: 8px; }
+@media (max-width: 520px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.slip { position: relative; min-height: 88px; border: 0; border-radius: 3px; background: var(--paper); box-shadow: 0 2px 10px rgba(17,17,17,.09); cursor: pointer; touch-action: manipulation; }
+.slip .nm { position: relative; z-index: 1; font-size: 24px; font-weight: 700; }
+.slip .marks { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.slip .flame { position: absolute; z-index: 0; pointer-events: none; overflow: visible; }
+.vstamp {
+  position: absolute; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin: -20px 0 0 -20px;
+  border: 3px solid var(--vc); border-radius: 50%; color: var(--vc); font-family: var(--card); font-weight: 700; font-size: 25px; line-height: 1;
+  opacity: .9; transform: rotate(var(--tilt, 0deg));
+}
+.vstamp.new { animation: vin 200ms cubic-bezier(.3,0,.3,1) both; }
+@keyframes vin { 0% { opacity: 0; transform: rotate(var(--tilt)) scale(1.9); } 70% { opacity: .9; transform: rotate(var(--tilt)) scale(.92); } 100% { opacity: .9; transform: rotate(var(--tilt)) scale(1); } }
+.slip.hit-1 { animation: h1 260ms ease-out both; }
+.slip.hit-2 { animation: h2 360ms ease-out both; }
+.slip.hit-3 { animation: h3 460ms ease-out both; }
+@keyframes h1 { 0% { transform: scale(.94); } 60% { transform: scale(1.04); } 100% { transform: none; } }
+@keyframes h2 { 0% { transform: scale(.9); } 40% { transform: scale(1.1) rotate(-2deg); } 70% { transform: scale(.98) rotate(1.5deg); } 100% { transform: none; } }
+@keyframes h3 { 0% { transform: scale(.86); } 25% { transform: scale(1.16) rotate(-3deg) translateX(-4px); } 45% { transform: scale(1.06) rotate(3deg) translateX(4px); } 65% { transform: scale(1.03) rotate(-2deg) translateX(-2px); } 100% { transform: none; } }
+.voters { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; list-style: none; padding: 0; margin: 18px 0 0; font-size: 16px; }
+.voters .done { color: var(--muted); }
+.voters .now { color: var(--accent); font-weight: 700; }
+.tally { text-align: center; font-size: 20px; font-weight: 700; min-height: 1.6em; margin-top: 12px; }
+
+/* 爆炸 */
+.boom { position: fixed; z-index: 70; width: 0; height: 0; pointer-events: none; }
+.boom > i { position: absolute; left: 0; top: 0; display: block; }
+.boom-flash { width: 64px; height: 64px; margin: -32px 0 0 -32px; background: var(--c);
+  clip-path: polygon(50% 0%, 61% 32%, 96% 18%, 72% 46%, 100% 62%, 66% 66%, 72% 100%, 50% 74%, 26% 100%, 32% 66%, 0% 62%, 28% 46%, 6% 18%, 39% 32%);
+  animation: bf calc(var(--dur) * .6) ease-out both; }
+.boom-ring { width: 40px; height: 40px; margin: -20px 0 0 -20px; border: 4px solid var(--c); border-radius: 50%; animation: br var(--dur) cubic-bezier(.1,.7,.3,1) both; }
+.boom-ring.r2 { border-width: 3px; animation-delay: 70ms; }
+.boom-ring.r3 { border-width: 2px; animation-delay: 140ms; }
+.boom-spark { width: 6px; height: 18px; margin: -9px 0 0 -3px; border-radius: 3px; background: var(--c); animation: bs var(--dur) cubic-bezier(.1,.8,.3,1) both; }
+@keyframes bf { 0% { opacity: 1; transform: scale(.2); } 40% { opacity: 1; transform: scale(calc(var(--s) * 1.15)) rotate(12deg); } 100% { opacity: 0; transform: scale(calc(var(--s) * 1.5)) rotate(25deg); } }
+@keyframes br { 0% { opacity: 1; transform: scale(.3); } 50% { opacity: 1; } 100% { opacity: 0; transform: scale(calc(var(--s) * 2.6)); } }
+@keyframes bs { 0% { opacity: 1; transform: rotate(var(--ang)) translateY(-10px) scaleY(1.3); } 65% { opacity: 1; } 100% { opacity: 0; transform: rotate(var(--ang)) translateY(var(--d)) scaleY(.3); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>預覽（不影響正式版）</h1>
+
+  <h2>一、座位點</h2>
+  <p class="note">每個人是桌邊一個點，一條垂直於圓周的線連到名字。按住點或名字拖動，放哪裡就停哪裡，不會自動推開。按「下一位」看中間的字轉向輪到的人。</p>
+  <div class="row">
+    <div class="step"><button type="button" id="minus" aria-label="人數減一">−</button><span id="count"></span><button type="button" id="plus" aria-label="人數加一">＋</button></div>
+    <div class="seg" role="group" aria-label="名字方向">
+      <button type="button" id="faceOn" aria-pressed="true">名字轉向每個人</button>
+      <button type="button" id="faceOff" aria-pressed="false">名字都是正的</button>
+    </div>
+  </div>
+  <div class="row">
+    <button type="button" class="btn btn-primary" id="next">下一位</button>
+    <button type="button" class="btn" id="even">重新平均排一圈</button>
+  </div>
+  <div class="map face" id="map">
+    <div class="table" id="table"></div>
+    <div class="center"><div class="center-inner" id="centerInner"><div class="lead">輪到</div><div class="who" id="who"></div></div></div>
+  </div>
+  <p class="order" id="order"></p>
+
+  <hr>
+  <h2>二、投票</h2>
+  <p class="note">輪到的人點一個名條就是一票，自己也能投。每一票隨機一個鮮豔的顏色（連續兩票不會同色），爆炸和圈選章同一個顏色。同一個人第 2 票起爆炸更大，身上有 2 票以上會被火焰框圍起來，顏色跟他身上最後一個章一樣。</p>
+  <div class="voter"><div class="lead">輪到</div><div class="name" id="voterName"></div></div>
+  <div class="grid" id="grid"></div>
+  <ol class="voters" id="voters"></ol>
+  <p class="tally" id="tally" aria-live="polite"></p>
+  <div class="row" style="justify-content:center">
+    <button type="button" class="btn" id="undo">上一票投錯了</button>
+    <button type="button" class="btn" id="reset">重新投票</button>
+  </div>
+</main>
+
+<script>
+(() => {
+  const NAMES = ['小明', '阿華', '小美', '大雄', '阿凱', '小芳', '志明', '春嬌', '阿德', '小琪', '阿宏', '佩佩'];
+  const $ = (id) => document.getElementById(id);
+  const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const norm = (a) => ((a % 360) + 360) % 360;
+
+  // ================= 一、座位點 =================
+  const map = $('map');
+  let n = 6;
+  let angles = [];
+  let current = 0;
+  let faceOut = true;
+  let seatEls = [];
+  let R = 0;
+  let centerRot = 0;
+
+  const even = () => { angles = Array.from({ length: n }, (_, i) => norm(180 + (i * 360) / n)); };
+  const order = () => angles.map((a, i) => i).sort((x, y) => norm(angles[x] - 180) - norm(angles[y] - 180));
+
+  function geometry() {
+    const size = map.clientWidth;
+    const L = Math.max(22, size * 0.05); // 線的長度
+    R = size * 0.5 - L - (size < 480 ? 46 : 62); // 外圈留給名字
+    const fs = size < 480 ? 14 : 18;
+    map.style.setProperty('--R', `${R}px`);
+    map.style.setProperty('--L', `${L}px`);
+    map.style.setProperty('--fs', `${fs}px`);
+    $('table').style.width = $('table').style.height = `${R * 2}px`;
+  }
+
+  function buildSeats() {
+    seatEls.forEach((el) => el.remove());
+    seatEls = NAMES.slice(0, n).map((name, i) => {
+      const el = document.createElement('div');
+      el.className = 'seat';
+      el.innerHTML = `<i class="stem"></i><i class="dot"></i><span class="hit" aria-hidden="true"></span><span class="label"><span class="tag"></span></span>`;
+      el.querySelector('.tag').textContent = name;
+      el.querySelector('.hit').addEventListener('pointerdown', (e) => drag(e, i));
+      el.querySelector('.label').addEventListener('pointerdown', (e) => drag(e, i));
+      map.append(el);
+      return el;
+    });
+    paint();
+  }
+
+  // 名字轉向坐的人：在這一組裡轉 180°；都是正的：反轉回桌子的角度
+  function setAngle(i) {
+    const el = seatEls[i];
+    el.style.setProperty('--a', `${angles[i]}deg`);
+    const tag = el.querySelector('.tag');
+    const w = tag.offsetWidth;
+    const h = tag.offsetHeight;
+    const rad = (angles[i] * Math.PI) / 180;
+    const ext = faceOut ? h / 2 + 2 : Math.abs((w / 2) * Math.sin(rad)) + Math.abs((h / 2) * Math.cos(rad)) + 2;
+    el.style.setProperty('--ext', `${ext}px`);
+    el.style.setProperty('--tr', faceOut ? '180deg' : `${-angles[i]}deg`);
+  }
+
+  function paint() {
+    seatEls.forEach((el, i) => { setAngle(i); el.classList.toggle('cur', i === current); });
+    $('who').textContent = NAMES[current];
+    const target = faceOut ? angles[current] + 180 : 0;
+    centerRot += ((((target - centerRot) % 360) + 540) % 360) - 180;
+    $('centerInner').style.setProperty('--rot', `${centerRot}deg`);
+    $('order').textContent = `順時針：${order().map((i) => NAMES[i]).join(' → ')}`;
+    $('count').textContent = `${n} 人`;
+  }
+
+  // 拖動：只改這一個人的角度，用 requestAnimationFrame 跟手，不重畫其他人
+  function drag(e, i) {
+    e.preventDefault();
+    const el = seatEls[i];
+    const target = e.currentTarget;
+    try { target.setPointerCapture(e.pointerId); } catch (_) {}
+    el.classList.add('dragging');
+    let raf = 0;
+    let last = null;
+    const move = (ev) => {
+      const r = map.getBoundingClientRect();
+      const dx = ev.clientX - r.left - r.width / 2;
+      const dy = ev.clientY - r.top - r.height / 2;
+      last = norm((Math.atan2(dx, -dy) * 180) / Math.PI);
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; angles[i] = last; setAngle(i); });
+    };
+    const end = () => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', end);
+      target.removeEventListener('pointercancel', end);
+      el.classList.remove('dragging');
+      if (last != null) angles[i] = last;
+      paint();
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', end);
+    target.addEventListener('pointercancel', end);
+  }
+
+  $('minus').onclick = () => { if (n > 3) { n--; current = 0; even(); buildSeats(); } };
+  $('plus').onclick = () => { if (n < 12) { n++; current = 0; even(); buildSeats(); } };
+  $('even').onclick = () => { even(); paint(); };
+  $('next').onclick = () => { const o = order(); current = o[(o.indexOf(current) + 1) % o.length]; paint(); };
+  const setFace = (v) => { faceOut = v; map.classList.toggle('face', v); $('faceOn').setAttribute('aria-pressed', v); $('faceOff').setAttribute('aria-pressed', !v); paint(); };
+  $('faceOn').onclick = () => setFace(true);
+  $('faceOff').onclick = () => setFace(false);
+  new ResizeObserver(() => geometry()).observe(map);
+  even(); geometry(); buildSeats();
+
+  // ================= 二、投票 =================
+  const PALETTE = ['#FF6A00', '#FF2E88', '#8B3DFF', '#00B8D9', '#6CC800', '#2F4BFF', '#FFB800', '#00C26F', '#FF3D3D', '#C21DFF'];
+  const VOTERS = NAMES.slice(0, 6);
+  let ballots = []; // { target, color, at:[fx,fy] }
+  let lastColor = null;
+  let lockUntil = 0;
+  const slips = VOTERS.map((name, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'slip';
+    b.innerHTML = `<svg class="flame" aria-hidden="true"></svg><span class="nm"></span><span class="marks"></span>`;
+    b.querySelector('.nm').textContent = name;
+    b.addEventListener('click', (e) => vote(e, i));
+    $('grid').append(b);
+    return b;
+  });
+
+  function pickColor() {
+    const pool = PALETTE.filter((c) => c !== lastColor);
+    const c = pool[crypto.getRandomValues(new Uint32Array(1))[0] % pool.length];
+    lastColor = c;
+    return c;
+  }
+
+  function burst(x, y, level, color) {
+    if (reduced()) return;
+    const k = Math.min(level, 5);
+    const sparks = 8 + (k - 1) * 5;
+    const dist = 46 + (k - 1) * 26;
+    const dur = 460 + (k - 1) * 90;
+    const el = document.createElement('div');
+    el.className = 'boom';
+    el.style.cssText = `left:${x}px;top:${y}px;--c:${color};--s:${0.8 + k * 0.35};--dur:${dur}ms`;
+    let html = '<i class="boom-flash"></i><i class="boom-ring"></i>';
+    if (k >= 2) html += '<i class="boom-ring r2"></i>';
+    if (k >= 3) html += '<i class="boom-ring r3"></i>';
+    for (let j = 0; j < sparks; j++) {
+      const a = (360 / sparks) * j + (j % 2 ? 180 / sparks : 0);
+      const d = dist * [1, 0.72, 0.86][j % 3];
+      html += `<i class="boom-spark" style="--ang:${a}deg;--d:${-d}px"></i>`;
+    }
+    el.innerHTML = html;
+    document.body.append(el);
+    setTimeout(() => el.remove(), dur + 80);
+  }
+
+  function vote(e, target) {
+    if (Date.now() < lockUntil || ballots.length >= VOTERS.length) return;
+    lockUntil = Date.now() + 380;
+    const b = slips[target];
+    const r = b.getBoundingClientRect();
+    const has = e.clientX || e.clientY;
+    const cx = has ? e.clientX : r.left + r.width / 2;
+    const cy = has ? e.clientY : r.top + r.height / 2;
+    const pad = 22;
+    const fx = Math.min(1 - pad / r.width, Math.max(pad / r.width, (cx - r.left) / r.width));
+    const fy = Math.min(1 - pad / r.height, Math.max(pad / r.height, (cy - r.top) / r.height));
+    const color = pickColor();
+    ballots.push({ target, color, at: [fx, fy] });
+    const level = ballots.filter((x) => x.target === target).length;
+    burst(cx, cy, level, color);
+    if (!reduced()) { b.classList.remove('hit-1', 'hit-2', 'hit-3'); void b.offsetWidth; b.classList.add(`hit-${Math.min(level, 3)}`); }
+    render(ballots.length - 1);
+  }
+
+  function render(fresh = -1) {
+    slips.forEach((b, i) => {
+      const mine = ballots.map((x, k) => [x, k]).filter(([x]) => x.target === i);
+      const marks = b.querySelector('.marks');
+      [...marks.children].forEach((m) => { if (!mine.some(([, k]) => k === Number(m.dataset.k))) m.remove(); });
+      for (const [x, k] of mine) {
+        if (marks.querySelector(`[data-k="${k}"]`)) continue;
+        const s = document.createElement('span');
+        s.className = `vstamp${k === fresh ? ' new' : ''}`;
+        s.dataset.k = k;
+        s.textContent = '卜';
+        const tilt = Math.round(((x.at[0] * 97 + x.at[1] * 61) % 1) * 30 - 15);
+        s.style.cssText = `left:${x.at[0] * 100}%;top:${x.at[1] * 100}%;--vc:${x.color};--tilt:${tilt}deg`;
+        marks.append(s);
+      }
+      b.dataset.votes = mine.length;
+      b.dataset.color = mine.length ? mine[mine.length - 1][0].color : '';
+      if (mine.length < 2) b.querySelector('.flame').innerHTML = '';
+    });
+    const pos = Math.min(ballots.length, VOTERS.length - 1);
+    $('voterName').textContent = ballots.length >= VOTERS.length ? '開票' : VOTERS[pos];
+    $('voters').innerHTML = VOTERS.map((v, i) => `<li class="${i < ballots.length ? 'done' : i === pos ? 'now' : ''}">${v}</li>`).join('');
+    $('undo').disabled = !ballots.length;
+    if (ballots.length >= VOTERS.length) {
+      const counts = VOTERS.map((_, i) => ballots.filter((x) => x.target === i).length);
+      const max = Math.max(...counts);
+      const top = counts.map((c, i) => [c, i]).filter(([c]) => c === max).map(([, i]) => VOTERS[i]);
+      $('tally').textContent = top.length === 1 ? `開票：${top[0]} ${max} 票，出局` : `開票：${top.join('、')} 都是 ${max} 票，平票`;
+    } else {
+      $('tally').textContent = '';
+    }
+  }
+
+  $('undo').onclick = () => { ballots.pop(); lastColor = ballots.length ? ballots[ballots.length - 1].color : null; lockUntil = 0; render(); };
+  $('reset').onclick = () => { ballots = []; lastColor = null; lockUntil = 0; render(); };
+
+  // ---------- 火焰框：一圈不規則、往外竄的尖角，輕輕起伏。只有形狀，沒有漸層、沒有發光 ----------
+  function flamePath(w, h, amp, t, P) {
+    const per = 2 * (w + h);
+    const N = Math.max(20, Math.round(per / 14)) * 2; // 偶數點是火舌尖、奇數點是兩根火舌之間的凹處
+    const pts = [];
+    for (let i = 0; i < N; i++) {
+      const d = (i / N) * per;
+      let x; let y; let nx; let ny; let tx; let ty; let bias;
+      if (d < w) { x = d; y = 0; nx = 0; ny = -1; tx = 1; ty = 0; bias = 1.35; }            // 上緣：火往上竄，比較高
+      else if (d < w + h) { x = w; y = d - w; nx = 1; ny = 0; tx = 0; ty = 1; bias = 1; }
+      else if (d < 2 * w + h) { x = w - (d - w - h); y = h; nx = 0; ny = 1; tx = -1; ty = 0; bias = 0.6; } // 下緣比較矮
+      else { x = 0; y = h - (d - 2 * w - h); nx = -1; ny = 0; tx = 0; ty = -1; bias = 1; }
+      const near = 12;
+      if (x < near && y < near) { nx = -0.7; ny = -0.7; }
+      else if (x > w - near && y < near) { nx = 0.7; ny = -0.7; }
+      else if (x > w - near && y > h - near) { nx = 0.7; ny = 0.7; }
+      else if (x < near && y > h - near) { nx = -0.7; ny = 0.7; }
+      let off;
+      let sway = 0;
+      if (i % 2 === 0) {
+        // 火舌：高度用兩個不同速度的波疊起來，看起來不規則；尖端左右輕輕擺
+        off = amp * bias * (0.45 + 0.55 * Math.abs(Math.sin(i * 0.93 + t * 2.7) * 0.6 + Math.sin(i * 0.37 - t * 1.9) * 0.4));
+        sway = Math.sin(i * 1.3 + t * 4.2) * amp * 0.25;
+      } else {
+        off = amp * 0.12;
+      }
+      pts.push([P + x + nx * (3 + off) + tx * sway, P + y + ny * (3 + off) + ty * sway, i % 2 === 0]);
+    }
+    // 從凹處畫到凹處，火舌尖當控制點，尖端是圓滑的弧，不是鋸齒
+    const f = (v) => v.toFixed(1);
+    let dpath = `M${f(pts[1][0])} ${f(pts[1][1])}`;
+    for (let i = 2; i <= N; i += 2) {
+      const tip = pts[i % N];
+      const next = pts[(i + 1) % N];
+      dpath += `Q${f(tip[0])} ${f(tip[1])} ${f(next[0])} ${f(next[1])}`;
+    }
+    dpath += 'Z';
+    // 內圈貼著名條，用 evenodd 挖空，所以只剩一圈框
+    dpath += `M${P - 1} ${P - 1}H${P + w + 1}V${P + h + 1}H${P - 1}Z`;
+    return dpath;
+  }
+
+  let frame = 0;
+  function tick(now) {
+    frame = (frame + 1) % 2; // 約 30fps 就夠，省電
+    if (frame === 0) {
+      const t = reduced() ? 0 : now / 1000;
+      slips.forEach((b) => {
+        const v = Number(b.dataset.votes || 0);
+        if (v < 2) return;
+        const w = b.offsetWidth;
+        const h = b.offsetHeight;
+        const amp = Math.min(26, 11 + (v - 2) * 5); // 票越多，火舌越高
+        const P = amp + 6;
+        const svg = b.querySelector('.flame');
+        svg.setAttribute('width', w + 2 * P);
+        svg.setAttribute('height', h + 2 * P);
+        svg.style.left = `${-P}px`;
+        svg.style.top = `${-P}px`;
+        svg.innerHTML = `<path fill="${b.dataset.color}" fill-rule="evenodd" d="${flamePath(w, h, amp, t * (1 + (v - 2) * 0.35), P)}"/>`;
+      });
+    }
+    requestAnimationFrame(tick);
+  }
+  render();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

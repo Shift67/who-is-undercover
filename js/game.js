@@ -260,11 +260,19 @@ export function voterOrder(players, starterId, ring = null) {
   return speakingOrder(players, starterId, ring);
 }
 
-/** 這位投票者可以投誰：存活、不是自己；加賽時只能投平票的人。 */
+/** 這位投票者可以投誰：存活的人（自己也可以）；加賽時只能投平票的人。 */
 export function voteChoices(players, voterId, restrict = null) {
   return players
-    .filter((p) => p.alive && p.id !== voterId && (!restrict || restrict.includes(p.id)))
+    .filter((p) => p.alive && (!restrict || restrict.includes(p.id)))
     .map((p) => p.id);
+}
+
+/** 投票的顏色：高彩度，每一票隨機一個，連續兩票不會同色。 */
+export const VOTE_COLORS = ['#FF6A00', '#FF2E88', '#8B3DFF', '#00B8D9', '#6CC800', '#2F4BFF', '#FFB800', '#00C26F', '#FF3D3D', '#C21DFF'];
+
+export function pickVoteColor(prev = null, randInt = cryptoRandomInt) {
+  const pool = VOTE_COLORS.filter((c) => c !== prev);
+  return pool[randInt(pool.length)];
 }
 
 /**

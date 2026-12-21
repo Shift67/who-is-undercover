@@ -512,7 +512,7 @@ function voteOut(s, target) {
     if (s.get().screen !== 'VOTING') return;
     const voter = v.order[v.ballots.length];
     const choices = G.voteChoices(g.players, voter, v.restrict);
-    s.actions.castVote(voter === target ? choices[0] : target);
+    s.actions.castVote(voter === target ? choices.find((c) => c !== target) : target);
   }
 }
 
@@ -530,7 +530,7 @@ test('開票：最高票只有一人、平票、零票的人也列出來', () =>
   assert.deepEqual(b.top, [0, 1, 2, 3], '每人一票就是全部平票');
 });
 
-test('投票：每個存活的人輪流投一次、不能投自己、不能投出局的人', () => {
+test('投票：每個存活的人輪流投一次、可以投自己、不能投出局的人', () => {
   const s = newStore(51);
   s.actions.startGame({ names: names(5), counts: { undercover: 1, blank: 0 }, rules: rules(), words });
   dealAll(s);
@@ -539,7 +539,10 @@ test('投票：每個存活的人輪流投一次、不能投自己、不能投�
   assert.equal(g.vote.order.length, 5);
   assert.equal(g.vote.order[0], g.starter, '從本輪起始者開始投');
   const first = g.vote.order[0];
-  assert.throws(() => s.actions.castVote(first), '不能投自己');
+  assert.ok(G.voteChoices(g.players, first).includes(first), '可以投自己');
+  s.actions.castVote(first);
+  assert.deepEqual(s.get().game.vote.ballots[0].target, first);
+  s.actions.undoVote();
   assert.throws(() => s.actions.castVote(99));
   const other = G.voteChoices(g.players, first)[0];
   assert.equal(s.actions.castVote(other), null, '還沒投完不開票');
@@ -559,6 +562,24 @@ test('投票：每個存活的人輪流投一次、不能投自己、不能投�
     assert.ok(!g2.vote.order.includes(other));
     assert.throws(() => s.actions.castVote(other));
   }
+});
+
+test('投票顏色：每一票都有顏色、連續兩票不同色，指定的顏色會被採用', () => {
+  const s = newStore(55);
+  s.actions.startGame({ names: names(12), counts: { undercover: 3, blank: 2 }, rules: rules(), words });
+  dealAll(s);
+  speakAll(s);
+  const order = s.get().game.vote.order;
+  s.actions.castVote(order[1], [0.5, 0.5], '#FF2E88');
+  assert.equal(s.get().game.vote.ballots[0].color, '#FF2E88');
+  // 跟上一票同色的要求會被換掉
+  s.actions.castVote(order[2], null, '#FF2E88');
+  assert.notEqual(s.get().game.vote.ballots[1].color, '#FF2E88');
+  for (let i = 2; i < order.length - 1; i++) s.actions.castVote(order[(i + 3) % order.length]);
+  const cs = s.get().game.vote.ballots.map((b) => b.color);
+  assert.ok(cs.every((c) => G.VOTE_COLORS.includes(c)));
+  for (let i = 1; i < cs.length; i++) assert.notEqual(cs[i], cs[i - 1], `第 ${i + 1} 票和上一票同色`);
+  for (let i = 0; i < 300; i++) { const a = G.pickVoteColor('#2F4BFF'); assert.notEqual(a, '#2F4BFF'); }
 });
 
 test('投票：最後一票投錯，用「復原上一次出局」回到最後一票之前', () => {

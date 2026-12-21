@@ -255,7 +255,7 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
 
     // ---- 投票 ----
     /** 輪到的人點一個名字：算一票。最後一個人投完就自動開票。 */
-    castVote(target, at = null) {
+    castVote(target, at = null, color = null) {
       const g = need('VOTING');
       const before = clone(g);
       const v = ensureVote(before);
@@ -266,7 +266,13 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
       const pos = Array.isArray(at) && at.length === 2 && at.every((n) => Number.isFinite(n))
         ? at.map((n) => Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000)
         : null;
-      const ballots = [...v.ballots, pos ? { voter, target, at: pos } : { voter, target }];
+      // color：這一票的顏色（爆炸和圈選章用同一個），連續兩票不會同色
+      const prevColor = v.ballots.length ? v.ballots[v.ballots.length - 1].color : null;
+      const c = typeof color === 'string' && G.VOTE_COLORS.includes(color) && color !== prevColor
+        ? color : G.pickVoteColor(prevColor, randInt);
+      const ballot = { voter, target, color: c };
+      if (pos) ballot.at = pos;
+      const ballots = [...v.ballots, ballot];
       if (ballots.length < v.order.length) {
         edit((next) => { next.game.vote = { ...v, ballots }; });
         return null;

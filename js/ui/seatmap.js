@@ -1,15 +1,14 @@
-// 座位圖：平板平放在桌子中間，每個玩家是桌邊的一個節點（小紙片），放在他實際坐的方向。
-// - 可以拖動節點，調整每個人坐的準確位置；拖過別人，順序就跟著改。
-// - 「名字轉向每個人」開啟時，每張紙片轉向坐在那一邊的人，平板不用轉來轉去。
+// 座位圖：平板平放在桌子中間，每個玩家是桌邊的一個點，放在他實際坐的方向。
+// - 點和名字之間一條垂直於圓周的線（從點往外），名字接在線的外側。
+// - 按住點或名字拖動，放哪裡就停哪裡；不會自動推開，疊在一起也照樣顯示。
+// - 拖動時只更新那一個人的角度（requestAnimationFrame 跟手），其他人不動、沒有過渡動畫，不會跳。
+// - 「名字轉向每個人」開啟時，名字轉向坐在那一邊的人，平板不用轉來轉去。
 // - 角度：0° 是螢幕上方，順時針增加；180° 是螢幕下方。
-// 只用 transform 擺位置；拖動時沒有過渡，放開後輪到誰的放大才用 250ms 過渡。
 
 import { h } from './dom.js';
-import { spreadAngles, normAngle } from '../game.js';
+import { normAngle } from '../game.js';
 
-const CURRENT_SCALE = 1.3;
-const PULL_IN = 0.1;
-const TAP_SLOP = 8;
+const TAP_SLOP = 6;
 
 /** 角度（0° 在上方、順時針）→ 相對中心的座標。 */
 function polar(angle, r) {
@@ -23,7 +22,7 @@ function angleOf(dx, dy) {
 }
 
 /**
- * editable：可以拖動節點。onMove(id, angle)：拖完放開時呼叫。
+ * editable：可以拖動。onMove(id, angle)：拖完放開時呼叫。
  * center：放在桌子中間的元素（輪到誰、平板示意圖等）。
  */
 export function createSeatMap({ editable = false, onMove = null, center = null, label = '座位' } = {}) {
@@ -35,19 +34,25 @@ export function createSeatMap({ editable = false, onMove = null, center = null, 
   let data = { names: [], angles: [], current: null, out: [], faceOut: true };
   let seats = [];
   let geo = null;
-  let dragging = null;
+  const live = []; // 拖動中的角度（還沒放開），放開前以它為準
 
   function build() {
     seats = data.names.map((name, id) => {
+      const tag = h('span', { class: 'seat-tag' }, h('span', { class: 'seat-name' }, name));
+      const labelEl = h('span', { class: 'seat-label' }, tag);
+      const hit = h('span', { class: 'seat-hit', 'aria-hidden': 'true' });
       const li = h('li', { class: 'seat', dataset: { id: String(id) } },
-        h('span', { class: 'seat-name seat-name-ink' }, name),
-        h('span', { class: 'seat-name-on', 'aria-hidden': 'true' }, name));
+        h('i', { class: 'seat-stem', 'aria-hidden': 'true' }),
+        h('i', { class: 'seat-pin', 'aria-hidden': 'true' }),
+        hit,
+        labelEl);
       if (editable) {
-        li.setAttribute('role', 'button');
-        li.setAttribute('tabindex', '0');
-        li.setAttribute('aria-label', `${name}，拖動調整座位`);
-        li.addEventListener('pointerdown', (e) => startDrag(e, id));
-        li.addEventListener('keydown', (e) => {
+        labelEl.setAttribute('role', 'button');
+        labelEl.setAttribute('tabindex', '0');
+        labelEl.setAttribute('aria-label', `${name}，拖動調整座位`);
+        hit.addEventListener('pointerdown', (e) => startDrag(e, id));
+        labelEl.addEventListener('pointerdown', (e) => startDrag(e, id));
+        labelEl.addEventListener('keydown', (e) => {
           // 鍵盤：左右鍵逆時針／順時針移動 5°
           if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
           e.preventDefault();
@@ -65,77 +70,71 @@ export function createSeatMap({ editable = false, onMove = null, center = null, 
     li.classList.toggle('is-current', id === data.current);
     if (id === data.current) li.setAttribute('aria-current', 'true');
     else li.removeAttribute('aria-current');
-    const stamp = li.querySelector('.seat-stamp');
+    const tag = li.querySelector('.seat-tag');
+    const stamp = tag.querySelector('.seat-stamp');
     if (isOut && !stamp) {
-      li.append(
+      tag.append(
         h('span', { class: 'stamp stamp-mini seat-stamp', 'aria-hidden': 'true' }, '出局'),
         h('span', { class: 'sr-only seat-out-note' }, '（已出局）'),
       );
     } else if (!isOut && stamp) {
       stamp.remove();
-      li.querySelector('.seat-out-note')?.remove();
+      tag.querySelector('.seat-out-note')?.remove();
     }
   }
 
-  function place(li, angle, { pull = false, faceOut = data.faceOut } = {}) {
-    const r = geo.r * (pull ? 1 - PULL_IN : 1);
-    const [dx, dy] = polar(angle, r);
-    const rot = faceOut ? angle + 180 : 0;
-    li.style.setProperty('--x', `${geo.cx + dx}px`);
-    li.style.setProperty('--y', `${geo.cy + dy}px`);
-    li.style.setProperty('--r', `${rot}deg`);
+  /** 把一個人擺到某個角度：整組轉過去，名字依設定轉向坐的人或保持正的。 */
+  function place(li, angle) {
+    const tag = li.querySelector('.seat-tag');
+    const w = tag.offsetWidth;
+    const hgt = tag.offsetHeight;
+    const rad = (angle * Math.PI) / 180;
+    const ext = data.faceOut
+      ? hgt / 2 + 2
+      : Math.abs((w / 2) * Math.sin(rad)) + Math.abs((hgt / 2) * Math.cos(rad)) + 2;
+    li.style.setProperty('--a', `${angle}deg`);
+    li.style.setProperty('--ext', `${ext}px`);
+    li.style.setProperty('--tr', data.faceOut ? '180deg' : `${-angle}deg`);
     li.dataset.angle = String(Math.round(angle * 10) / 10);
-    li.dataset.rot = String(rot);
   }
 
   function layout() {
     const w = el.clientWidth;
     const hgt = el.clientHeight;
     if (!w || !hgt || !seats.length) return null;
-    const wide = Math.min(w, hgt) >= 520;
+    const size = Math.min(w, hgt);
+    const wide = size >= 520;
     el.classList.toggle('is-wide', wide);
-    const baseW = wide ? 124 : 78;
-    const baseFont = wide ? 20 : 15;
-    const GAP = 1.45; // 相鄰兩人至少隔 1.45 張紙片寬：輪到的人放大 1.3 倍、往內移，也不會碰到旁邊的人
-    let seatW = baseW;
-    let seatH = 0;
-    let r = 0;
-    // 人多、桌子小的時候，紙片和字一起縮小，讓一圈放得下
-    for (let pass = 0; pass < 3; pass++) {
-      el.style.setProperty('--seat-w', `${seatW}px`);
-      el.style.setProperty('--seat-font', `${Math.max(11, Math.round((baseFont * seatW) / baseW))}px`);
-      seatH = Math.max(...seats.map((s) => s.offsetHeight), Math.round((seatW / baseW) * (wide ? 44 : 34)));
-      // 名字轉向每個人時，紙片沿著桌緣擺，上下左右都可能突出一整張紙片寬；不轉時左右讓寬度、上下讓高度
-      const reachX = (data.faceOut ? Math.max(seatW, seatH) : seatW) * CURRENT_SCALE / 2;
-      const reachY = (data.faceOut ? Math.max(seatW, seatH) : seatH) * CURRENT_SCALE / 2;
-      r = Math.max(60, Math.min(w / 2 - reachX, hgt / 2 - reachY) - 4);
-      const fitW = (2 * Math.PI * r) / seats.length / GAP;
-      if (fitW >= seatW - 0.5 || seatW <= 40) break;
-      seatW = Math.max(40, Math.floor(fitW));
-    }
-    const minGap = ((seatW * GAP) / r) * (180 / Math.PI);
-    geo = { cx: w / 2, cy: hgt / 2, r, seatW, seatH, wide, minGap };
-    table.style.width = `${r * 2}px`;
-    table.style.height = `${r * 2}px`;
-    const shown = spreadAngles(data.angles, minGap);
-    seats.forEach((li, id) => {
-      if (dragging && dragging.id === id) return;
-      place(li, shown[id], { pull: id === data.current });
+    el.style.setProperty('--seat-font', `${wide ? 18 : 14}px`);
+    const L = Math.round(Math.max(18, Math.min(34, size * 0.045))); // 線的長度
+    // 名字轉向每個人：名字沿著桌緣擺，往外只佔一個名字的高度，桌子大小跟大家坐哪裡無關（拖動後桌子不會變大變小）
+    // 名字都是正的：左右兩邊要讓出整個名字寬，所以逐一算出「這個人的名字剛好碰到畫面邊」的半徑，取最小的
+    let r = Math.min(w, hgt) / 2;
+    if (data.faceOut) {
+      const tagH = Math.max(...seats.map((li) => li.querySelector('.seat-tag').offsetHeight), 20);
+      r = Math.min(w, hgt) / 2 - L - tagH - 6;
+    } else seats.forEach((li, id) => {
+      const tag = li.querySelector('.seat-tag');
+      const tw = tag.offsetWidth;
+      const th = tag.offsetHeight;
+      const a = ((live[id] ?? data.angles[id]) * Math.PI) / 180;
+      const sin = Math.abs(Math.sin(a));
+      const cos = Math.abs(Math.cos(a));
+      // 名字中心離桌緣多遠，以及名字在畫面上佔的半寬、半高
+      const ext = data.faceOut ? th / 2 + 2 : (tw / 2) * sin + (th / 2) * cos + 2;
+      const hx = data.faceOut ? (tw / 2) * cos + (th / 2) * sin : tw / 2;
+      const hy = data.faceOut ? (tw / 2) * sin + (th / 2) * cos : th / 2;
+      if (sin > 0.01) r = Math.min(r, (w / 2 - hx - 4) / sin - L - ext);
+      if (cos > 0.01) r = Math.min(r, (hgt / 2 - hy - 4) / cos - L - ext);
     });
-    // 中間可以用的圓：扣掉紙片和輪到的人往內移的距離
-    // 名字轉向時紙片往內突出的是高度；不轉時，左右兩邊的紙片往內突出的是寬度
-    const reachIn = ((data.faceOut ? seatH : Math.max(seatW, seatH)) * CURRENT_SCALE) / 2;
-    const inner = r * (1 - PULL_IN) - reachIn - 8;
-    geo.inner = Math.max(50, inner);
+    const R = Math.max(50, r);
+    el.style.setProperty('--R', `${R}px`);
+    el.style.setProperty('--L', `${L}px`);
+    table.style.width = `${R * 2}px`;
+    table.style.height = `${R * 2}px`;
+    seats.forEach((li, id) => place(li, live[id] ?? data.angles[id]));
+    geo = { cx: w / 2, cy: hgt / 2, r: R, wide, inner: Math.max(50, R - 16) };
     return geo;
-  }
-
-  // 畫面大小改變、第一次擺放：直接到位，不要滑過去（只有換人時才用過渡）
-  function settle() {
-    el.classList.add('is-settling');
-    const g = layout();
-    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('is-settling')));
-    return g;
   }
 
   function set(next) {
@@ -145,53 +144,56 @@ export function createSeatMap({ editable = false, onMove = null, center = null, 
     el.classList.toggle('face-out', !!data.faceOut);
     if (rebuild) build();
     seats.forEach((li, id) => paintSeat(li, id));
-    return rebuild || geo === null ? settle() : layout();
+    return layout();
   }
 
-  // ---------- 拖動 ----------
+  // ---------- 拖動：只動這一個人 ----------
   function startDrag(e, id) {
     if (e.button != null && e.button > 0) return;
     e.preventDefault();
+    const target = e.currentTarget;
     const li = seats[id];
     const rect = el.getBoundingClientRect();
     const start = [e.clientX, e.clientY];
     let moved = false;
-    let angle = data.angles[id];
-    dragging = { id };
-    try { li.setPointerCapture(e.pointerId); } catch { /* 略過 */ }
+    let raf = 0;
+    try { target.setPointerCapture(e.pointerId); } catch { /* 略過 */ }
     const onMovePtr = (ev) => {
       if (ev.pointerId !== e.pointerId) return;
       if (!moved && Math.hypot(ev.clientX - start[0], ev.clientY - start[1]) < TAP_SLOP) return;
       if (!moved) {
         moved = true;
         li.classList.add('is-dragging');
-        el.classList.add('is-dragging');
       }
-      angle = angleOf(ev.clientX - rect.left - geo.cx, ev.clientY - rect.top - geo.cy);
-      place(li, angle);
+      live[id] = angleOf(ev.clientX - rect.left - rect.width / 2, ev.clientY - rect.top - rect.height / 2);
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (live[id] != null) place(li, live[id]); });
     };
     const onEnd = (ev) => {
       if (ev.pointerId !== e.pointerId) return;
-      li.removeEventListener('pointermove', onMovePtr);
-      li.removeEventListener('pointerup', onEnd);
-      li.removeEventListener('pointercancel', onEnd);
-      dragging = null;
-      if (moved && ev.type === 'pointerup') onMove?.(id, angle);
-      else layout();
-      // 先在沒有過渡的狀態下擺好，再拿掉拖動狀態，避免放開時整張紙片轉一圈
-      requestAnimationFrame(() => {
-        li.classList.remove('is-dragging');
-        el.classList.remove('is-dragging');
-      });
+      target.removeEventListener('pointermove', onMovePtr);
+      target.removeEventListener('pointerup', onEnd);
+      target.removeEventListener('pointercancel', onEnd);
+      cancelAnimationFrame(raf);
+      li.classList.remove('is-dragging');
+      const angle = live[id];
+      live[id] = undefined;
+      if (moved && angle != null && ev.type === 'pointerup') {
+        data.angles = data.angles.slice();
+        data.angles[id] = angle; // 先原地停好，等外面存檔後再重畫也不會跳
+        place(li, angle);
+        onMove?.(id, angle);
+      } else {
+        place(li, data.angles[id]);
+      }
     };
-    li.addEventListener('pointermove', onMovePtr);
-    li.addEventListener('pointerup', onEnd);
-    li.addEventListener('pointercancel', onEnd);
+    target.addEventListener('pointermove', onMovePtr);
+    target.addEventListener('pointerup', onEnd);
+    target.addEventListener('pointercancel', onEnd);
   }
 
   let ro = null;
   if ('ResizeObserver' in window) {
-    ro = new ResizeObserver(() => settle());
+    ro = new ResizeObserver(() => layout());
     ro.observe(el);
   }
 

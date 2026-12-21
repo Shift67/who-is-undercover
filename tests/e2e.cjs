@@ -118,40 +118,38 @@ async function describeAll(page) {
   await page.waitForSelector('.screen-voting');
 }
 
-// 座位圖檢查：紙片會轉向坐的人，所以用「轉過的長方形」判斷有沒有疊在一起、有沒有超出範圍、有沒有壓到中間的字。
+// 座位圖檢查：點在桌子的圓周上、線和圓周垂直（名字中心在點的正外側）、名字不超出畫面、不壓到中間的字。
+// 名字彼此疊在一起沒關係（照使用者要求，不再自動推開）。
 async function seatLayoutProblems(page) {
   return page.evaluate(() => {
     const map = document.querySelector('.seatmap');
-    const W = map.clientWidth;
-    const H = map.clientHeight;
-    const boxes = [...map.querySelectorAll('.seat')].map((el) => {
-      const cs = getComputedStyle(el);
-      const x = parseFloat(cs.getPropertyValue('--x'));
-      const y = parseFloat(cs.getPropertyValue('--y'));
-      const sc = el.classList.contains('is-current') ? 1.3 : 1;
-      const w = el.offsetWidth * sc;
-      const h = el.offsetHeight * sc;
-      const r = (parseFloat(el.dataset.rot) * Math.PI) / 180;
-      const ax = [Math.cos(r), Math.sin(r)];
-      const ay = [-Math.sin(r), Math.cos(r)];
-      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [x + (ax[0] * w * i) / 2 + (ay[0] * h * j) / 2, y + (ax[1] * w * i) / 2 + (ay[1] * h * j) / 2]);
-      return { name: el.querySelector('.seat-name').textContent, corners, axes: [ax, ay] };
-    });
-    const proj = (cs, a) => { const v = cs.map((c) => c[0] * a[0] + c[1] * a[1]); return [Math.min(...v), Math.max(...v)]; };
-    const hit = (A, B) => [...A.axes, ...B.axes].every((a) => { const [a0, a1] = proj(A.corners, a); const [b0, b1] = proj(B.corners, a); return a0 < b1 - 1 && b0 < a1 - 1; });
+    const mr = map.getBoundingClientRect();
+    const cx = mr.left + mr.width / 2;
+    const cy = mr.top + mr.height / 2;
+    const R = parseFloat(getComputedStyle(map).getPropertyValue('--R'));
+    const box = (el) => el.getBoundingClientRect();
+    const mid = (r) => [r.left + r.width / 2, r.top + r.height / 2];
     const problems = [];
-    for (let i = 0; i < boxes.length; i++) {
-      for (let j = i + 1; j < boxes.length; j++) if (hit(boxes[i], boxes[j])) problems.push(`${boxes[i].name} 和 ${boxes[j].name} 疊在一起`);
-      if (boxes[i].corners.some(([x, y]) => x < -1 || y < -1 || x > W + 1 || y > H + 1)) problems.push(`${boxes[i].name} 超出範圍`);
-    }
     const center = document.querySelector('.ring-center');
+    for (const seat of map.querySelectorAll('.seat')) {
+      const name = seat.querySelector('.seat-name').textContent;
+      const [px, py] = mid(box(seat.querySelector('.seat-pin')));
+      const dist = Math.hypot(px - cx, py - cy);
+      if (Math.abs(dist - R) > 2) problems.push(`${name} 的點不在桌緣上`);
+      const tr = box(seat.querySelector('.seat-tag'));
+      const [tx, ty] = mid(tr);
+      const a1 = Math.atan2(px - cx, -(py - cy));
+      const a2 = Math.atan2(tx - px, -(ty - py));
+      const diff = Math.abs(((((a2 - a1) * 180) / Math.PI) + 540) % 360 - 180);
+      if (diff > 4) problems.push(`${name} 的線沒有垂直於圓周（差 ${diff.toFixed(1)}°）`);
+      if (Math.hypot(tx - cx, ty - cy) < R) problems.push(`${name} 的名字跑到桌子裡面`);
+      if (tr.left < mr.left - 1 || tr.top < mr.top - 1 || tr.right > mr.right + 1 || tr.bottom > mr.bottom + 1) problems.push(`${name} 超出範圍`);
+    }
+    // 中間的字會轉向輪到的人：它轉到任何角度都要留在桌子裡面，桌緣外的名字就不會被它壓到
     if (center) {
       const cs = parseFloat(getComputedStyle(center).getPropertyValue('--cs')) || 1;
       const half = (Math.hypot(center.offsetWidth, center.offsetHeight) / 2) * cs;
-      for (const b of boxes) {
-        const d = Math.min(...b.corners.map(([x, y]) => Math.hypot(x - W / 2, y - H / 2)));
-        if (d < half - 2) problems.push(`${b.name} 壓到中間的字`);
-      }
+      if (half > R) problems.push(`中間的字超出桌子（${half.toFixed(0)} > ${R.toFixed(0)}）`);
     }
     return problems;
   });
@@ -340,7 +338,7 @@ function namesWithRole(st, role) {
     await page.context().close();
   });
 
-  await check('輪流投票：點一下算一票、不能投自己、看不到票數、投錯可以收回、投完自動開票', async () => {
+  await check('輪流投票：點一下算一票、可以投自己、看不到票數、投錯可以收回、投完自動開票', async () => {
     const page = await newPage(browser);
     await seed(page, settings(5, 1, 0));
     await startFromSetup(page);
@@ -353,8 +351,14 @@ function namesWithRole(st, role) {
     assert.equal((await page.locator('.vote-voter').textContent()).trim(), order[0]);
     const self = page.locator('.vote-btn.is-self');
     assert.equal(await self.count(), 1);
-    assert.equal(await self.isDisabled(), true, '不能投自己');
+    assert.equal(await self.isDisabled(), false, '可以投自己');
     assert.equal((await self.locator('.vote-name').textContent()).trim(), order[0]);
+    // 投自己一票，再收回
+    await castVote(page, order[0]);
+    st = await state(page);
+    assert.equal(st.game.players[st.game.vote.ballots[0].target].name, order[0], '自己投自己算一票');
+    await page.getByRole('button', { name: /上一票投錯了/ }).click();
+    await page.waitForTimeout(400);
     assert.equal(await page.getByRole('button', { name: '上一票投錯了' }).isDisabled(), true);
     // 第一個人投第二個人
     await castVote(page, order[1]);
@@ -383,7 +387,7 @@ function namesWithRole(st, role) {
     await page.context().close();
   });
 
-  await check('投票：點哪裡就在哪裡蓋圈選章，第 1 票橘色爆炸、第 2 票粉紅色更大', async () => {
+  await check('投票：點哪裡就在哪裡蓋圈選章，每票隨機顏色（章和爆炸同色、連續不同色），第 2 票爆炸更大、出現同色火焰框', async () => {
     const page = await newPage(browser);
     await seed(page, settings(5, 1, 0));
     await startFromSetup(page);
@@ -403,7 +407,8 @@ function namesWithRole(st, role) {
         rings: b.querySelectorAll('.boom-ring').length, left: parseFloat(b.style.left), top: parseFloat(b.style.top) };
     });
     assert.ok(boom1, '點下去要有爆炸');
-    assert.equal(boom1.c, '#FF8A1F', '第 1 票橘色');
+    const hex2rgb = (hx) => `rgb(${parseInt(hx.slice(1, 3), 16)}, ${parseInt(hx.slice(3, 5), 16)}, ${parseInt(hx.slice(5, 7), 16)})`;
+    assert.match(boom1.c, /^#[0-9A-F]{6}$/, '爆炸有顏色');
     assert.ok(Math.abs(boom1.left - p1[0]) <= 1 && Math.abs(boom1.top - p1[1]) <= 1, `從點的位置炸開：${boom1.left},${boom1.top}`);
     await page.waitForTimeout(80);
     await shot(page, 'ipad-vote-boom-1.png').catch(() => {});
@@ -415,7 +420,8 @@ function namesWithRole(st, role) {
       return { text: s.textContent, x: r.left + r.width / 2, y: r.top + r.height / 2, color: getComputedStyle(s).color, n: b.querySelectorAll('.vote-stamp').length };
     }, target);
     assert.equal(stamp1.text, '卜');
-    assert.equal(stamp1.color, 'rgb(224, 54, 44)');
+    assert.equal(stamp1.color, hex2rgb(boom1.c), '章和爆炸同一個顏色');
+    assert.equal(await page.locator('.vote-btn.has-flame').count(), 0, '1 票還沒有火焰框');
     assert.equal(stamp1.n, 1);
     assert.ok(Math.abs(stamp1.x - p1[0]) < 3 && Math.abs(stamp1.y - p1[1]) < 3, `章蓋在點的位置：${stamp1.x},${stamp1.y}`);
     // 第 2 票：點在右下
@@ -426,17 +432,35 @@ function namesWithRole(st, role) {
       const b = all[all.length - 1];
       return { c: b.style.getPropertyValue('--c'), sparks: b.querySelectorAll('.boom-spark').length, rings: b.querySelectorAll('.boom-ring').length, s: parseFloat(b.style.getPropertyValue('--s')) };
     });
-    assert.equal(boom2.c, '#FF4FA3', '第 2 票粉紅色');
+    assert.notEqual(boom2.c, boom1.c, '連續兩票不同色');
     assert.ok(boom2.sparks > boom1.sparks && boom2.rings > boom1.rings, '第 2 票的爆炸比第 1 票強');
     await page.waitForTimeout(120);
     await shot(page, 'ipad-vote-boom-2.png').catch(() => {});
     await page.waitForTimeout(800);
     const n = await page.evaluate((name) => [...document.querySelectorAll('.vote-btn')].find((x) => x.querySelector('.vote-name').textContent === name).querySelectorAll('.vote-stamp').length, target);
     assert.equal(n, 2, '同一個人第 2 票出現第 2 個章');
+    const flame = await page.evaluate((name) => {
+      const b = [...document.querySelectorAll('.vote-btn')].find((x) => x.querySelector('.vote-name').textContent === name);
+      const path = b.querySelector('.vote-flame path');
+      const fr = b.querySelector('.vote-flame').getBoundingClientRect();
+      const br = b.getBoundingClientRect();
+      const stamps = [...b.querySelectorAll('.vote-stamp')];
+      return { has: b.classList.contains('has-flame'), fill: path && path.getAttribute('fill'), last: stamps[stamps.length - 1].style.getPropertyValue('--vc'),
+        around: fr.left < br.left && fr.top < br.top && fr.right > br.right && fr.bottom > br.bottom };
+    }, target);
+    assert.ok(flame.has && flame.fill, '2 票出現火焰框');
+    assert.equal(flame.fill, boom2.c, '火焰框顏色跟最後一個章一樣');
+    assert.equal(flame.last, boom2.c);
+    assert.ok(flame.around, '火焰框完整圍住名條');
+    const d1 = await page.locator('.vote-btn.has-flame .vote-flame path').getAttribute('d');
+    await page.waitForTimeout(200);
+    const d2 = await page.locator('.vote-btn.has-flame .vote-flame path').getAttribute('d');
+    assert.notEqual(d1, d2, '火焰框會起伏');
     // 收回上一票：章也跟著拿掉
     await page.getByRole('button', { name: /上一票投錯了/ }).click();
     const n2 = await page.evaluate((name) => [...document.querySelectorAll('.vote-btn')].find((x) => x.querySelector('.vote-name').textContent === name).querySelectorAll('.vote-stamp').length, target);
     assert.equal(n2, 1);
+    assert.equal(await page.locator('.vote-btn.has-flame').count(), 0, '收回後剩 1 票，火焰框消失');
     // 重新整理後章還在同一個位置
     await page.reload();
     await page.getByRole('button', { name: '繼續' }).click();
@@ -879,7 +903,7 @@ function namesWithRole(st, role) {
       await page.waitForSelector('.blackout', { state: 'detached' });
       await dealAll(page);
       await shot(page, `${label}-describing.png`);
-      assert.deepEqual(await seatLayoutProblems(page), [], '座位紙片不能疊在一起、超出範圍或壓到中間的字');
+      assert.deepEqual(await seatLayoutProblems(page), [], '座位點在桌緣、線垂直、名字不超出範圍也不壓到中間的字');
       const ringOk = { nameSize: await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.speak-name')).fontSize)) };
       if (label !== 'iphone') assert.ok(ringOk.nameSize >= 48, `輪到誰的名字至少 48px，現在 ${ringOk.nameSize}`);
       const timer = (await page.locator('.speak-timer').textContent()).trim();
@@ -1180,7 +1204,7 @@ function namesWithRole(st, role) {
     const box = await map.boundingBox();
     const before = await page.locator('.name-input').evaluateAll((els) => els.map((e) => e.value));
     // 把第 2 位（左下）拖到右上
-    const s2 = await page.locator('.seat-setup .seat[data-id="1"]').boundingBox();
+    const s2 = await page.locator('.seat-setup .seat[data-id="1"] .seat-hit').boundingBox();
     await page.mouse.move(s2.x + s2.width / 2, s2.y + s2.height / 2);
     await page.mouse.down();
     for (let k = 1; k <= 12; k++) {
@@ -1195,14 +1219,13 @@ function namesWithRole(st, role) {
     const sorted = saved.angles.map((a) => (a - 180 + 360) % 360);
     assert.deepEqual(sorted, sorted.slice().sort((x, y) => x - y), '角度依順時針排好');
     assert.ok(Math.abs(saved.angles[3] - 45) < 15, `拖到右上（約 45°），現在 ${saved.angles[3]}`);
-    // 名字轉向坐的人：上方的人名字是倒過來的
-    const rots = await page.locator('.seat-setup .seat').evaluateAll((els) => els.map((e) => Number(e.dataset.rot)));
-    const r0 = ((rots[0] % 360) + 360) % 360;
-    assert.ok(r0 < 20 || r0 > 340, `下方的人名字是正的（太近會被推開一點）：${r0}`);
-    const top = rots.map((r) => ((r % 360) + 360) % 360).find((r) => Math.abs(r - 180) < 40);
-    assert.ok(top !== undefined, '上方的人名字是倒過來的，轉向坐在上方的人');
+    // 名字轉向坐的人：每個名字在自己那一組裡轉 180°（從坐的人看是正的）
+    const trs = await page.locator('.seat-setup .seat').evaluateAll((els) => els.map((e) => e.style.getPropertyValue('--tr')));
+    assert.ok(trs.every((t) => t === '180deg'), `名字轉向坐的人：${trs}`);
+    assert.deepEqual(await seatLayoutProblems(page), []);
     // 只是點一下不會動
-    const s1 = await page.locator('.seat-setup .seat[data-id="0"]').boundingBox();
+    // 點上方那個人（下方的人會被固定在底部的「開始」列擋住）
+    const s1 = await page.locator('.seat-setup .seat[data-id="2"] .seat-hit').boundingBox();
     await page.mouse.click(s1.x + s1.width / 2, s1.y + s1.height / 2);
     assert.deepEqual(await page.locator('.name-input').evaluateAll((els) => els.map((e) => e.value)), after);
     // 開始：交接畫面有小座位圖，下一個人那一點亮起來
@@ -1232,7 +1255,7 @@ function namesWithRole(st, role) {
     const target = (st.game.angles[order0[0]] + 25) % 360;
     const rad = (target * Math.PI) / 180;
     const r = Math.min(map.width, map.height) * 0.4;
-    const seat = await page.locator(`.screen-describing .seat[data-id="${last}"]`).boundingBox();
+    const seat = await page.locator(`.screen-describing .seat[data-id="${last}"] .seat-hit`).boundingBox();
     await page.mouse.move(seat.x + seat.width / 2, seat.y + seat.height / 2);
     await page.mouse.down();
     for (let k = 1; k <= 14; k++) {
@@ -1257,8 +1280,13 @@ function namesWithRole(st, role) {
     await seed(page, settings(5, 1, 0, { faceOut: false }));
     await startFromSetup(page);
     await dealAll(page);
-    const rots = await page.locator('.screen-describing .seat').evaluateAll((els) => els.map((e) => Number(e.dataset.rot)));
-    assert.ok(rots.every((r) => r === 0));
+    // 名字都是正的：每個名字反轉回桌子的角度，在畫面上是水平的
+    const tilts = await page.locator('.screen-describing .seat').evaluateAll((els) => els.map((e) => {
+      const a = parseFloat(e.style.getPropertyValue('--a'));
+      const tr = parseFloat(e.style.getPropertyValue('--tr'));
+      return Math.round(((a + tr) % 360 + 360) % 360);
+    }));
+    assert.ok(tilts.every((t) => t === 0 || t === 360), `名字都是正的：${tilts}`);
     assert.equal(parseFloat(await page.evaluate(() => getComputedStyle(document.querySelector('.ring-center')).getPropertyValue('--rot'))) % 360, 0);
     assert.deepEqual(await seatLayoutProblems(page), []);
     await page.context().close();

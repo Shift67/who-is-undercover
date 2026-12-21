@@ -1134,6 +1134,16 @@ html[data-stage="dark"] body {
   font-size: 100px;
 }
 
+.is-dark .btn-quiet {
+  background: transparent;
+  color: var(--muted);
+}
+
+.forgot-btn {
+  min-height: 56px;
+  font-size: 18px;
+}
+
 .pass-wrap.is-hidden {
   visibility: hidden;
 }

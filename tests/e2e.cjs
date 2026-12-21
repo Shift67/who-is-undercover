@@ -1372,6 +1372,66 @@ function namesWithRole(st, role) {
     await page.context().close();
   });
 
+
+  await check('忘記自己的詞：輪到的人可以再看一次，看完回到圓桌、還是同一個人', async () => {
+    const page = await newPage(browser);
+    await seed(page, settings(5, 1, 1));
+    await startFromSetup(page);
+    await dealAll(page);
+    // 走到白板（如果白板在這輪後面），順便確認每個人都能看自己的詞
+    let st = await state(page);
+    const btn = page.getByRole('button', { name: '忘記自己的詞是什麼？' });
+    for (let k = 0; k < st.game.speak.order.length; k++) {
+      st = await state(page);
+      const id = st.game.speak.order[st.game.speak.pos];
+      const me = st.game.players[id];
+      await btn.click();
+      await page.waitForSelector('.handoff-name');
+      assert.equal(await page.locator('.handoff-name').textContent(), me.name);
+      if (k === 0) {
+        // 取消：直接回圓桌
+        await page.getByRole('button', { name: '取消' }).click();
+        await page.waitForSelector('.screen-describing .ring');
+        await btn.click();
+        await page.waitForSelector('.handoff-name');
+      }
+      await page.getByRole('button', { name: `我是 ${me.name}` }).click();
+      await page.waitForSelector('.note');
+      assert.equal(await page.locator('.pass-wrap').evaluate((e) => getComputedStyle(e).visibility), 'hidden', '沒看過不能放回');
+      if (k === 1) {
+        // 看詞時重新整理：回到交接畫面，不會直接看到詞
+        await page.reload();
+        await page.getByRole('button', { name: '繼續' }).click();
+        await page.waitForSelector('.handoff-name');
+        await page.getByRole('button', { name: `我是 ${me.name}` }).click();
+        await page.waitForSelector('.note');
+      }
+      const box = await page.locator('.note').boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(250);
+      assert.ok(await page.locator('.note.open').count(), '按住會打開');
+      const word = (await page.locator('.note-word').textContent()).trim();
+      const expect = me.role === 'blank' ? '你是白板' : st.game.words[me.role];
+      assert.equal(word, expect);
+      await page.mouse.up();
+      assert.equal(await page.locator('.note.open').count(), 0, '放開立刻蓋回');
+      await page.getByRole('button', { name: '看好了，放回桌上' }).click();
+      await page.waitForSelector('.blackout');
+      await page.waitForSelector('.screen-describing .ring');
+      const after = await state(page);
+      assert.equal(after.game.speak.pos, st.game.speak.pos, '還是同一個人在說');
+      assert.equal(after.game.speak.peek, undefined);
+      assert.equal((await page.locator('.speak-name').textContent()).trim(), me.name);
+      if (k === 0) await shot(page, 'ipad-describing-forgot.png');
+      const next = page.locator('.actions .btn-primary');
+      if ((await next.textContent()).trim() === '開始投票') break;
+      await next.click();
+    }
+    assert.deepEqual(page.errors, []);
+    await page.context().close();
+  });
+
   // 3 人局玩到分出勝負：把臥底投出局
   async function playOneGame(page) {
     await dealAll(page);

@@ -226,6 +226,20 @@ export function createStore({ persist = true, randInt = G.cryptoRandomInt, key =
       edit((next) => { next.game.speak.pos += 1; });
     },
 
+    /** 輪到的人「忘記自己的詞」：把平板交給他，讓他再看一次自己的詞。 */
+    peekWord() {
+      const g = need('DESCRIBING');
+      if (g.speak.peek != null) return;
+      edit((next) => { next.game.speak.peek = next.game.speak.order[next.game.speak.pos]; });
+    },
+
+    /** 看完（或取消）：回到圓桌。 */
+    peekDone() {
+      const g = need('DESCRIBING');
+      if (g.speak.peek == null) return;
+      edit((next) => { delete next.game.speak.peek; });
+    },
+
     startVoting() {
       need('DESCRIBING');
       go('VOTING', (next) => { next.game.vote = newVote(next.game, null, 0); next.game.tie = null; });

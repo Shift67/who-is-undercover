@@ -9,9 +9,8 @@
 // - 傳給下一位之前，先全黑 0.6 秒，避免下一個人看到殘影。
 
 import { h, topbar, nameStyle } from './dom.js';
-import { BLANK } from '../game.js';
-import { playSound } from '../audio.js';
 import { seatDots } from './seatmap.js';
+import { createNote } from './note.js';
 
 const BLACKOUT_MS = 600;
 
@@ -79,27 +78,6 @@ export function mount(root, ctx) {
 
   // (b) 看詞畫面
   function renderLook(g, i) {
-    const player = g.players[i];
-    const isBlank = player.role === BLANK;
-    const word = isBlank ? '你是白板' : g.words[player.role];
-
-    const wordEl = h('p', { class: 'note-word' }, word);
-    const back = h('div', { class: `note-face note-back paper-grain${isBlank ? ' is-blank' : ''}`, 'aria-hidden': 'true' },
-      h('span', { class: 'note-crease', 'aria-hidden': 'true' }),
-      h('div', { class: 'note-content' },
-        wordEl,
-        isBlank ? h('p', { class: 'note-sub' }, '你沒有詞，聽別人怎麼說，混進去') : null));
-    const front = h('div', { class: 'note-face note-front' },
-      h('span', { class: 'note-crease', 'aria-hidden': 'true' }),
-      h('p', { class: 'note-hint' }, '按住看詞'));
-    const seal = h('div', { class: 'note-seal', 'aria-hidden': 'true' }, '祕');
-    const card = h('div', {
-      class: 'note',
-      role: 'button',
-      tabindex: '0',
-      'aria-label': '按住看詞',
-    }, h('div', { class: 'note-paper paper-grain', 'aria-hidden': 'true' }), front, back, seal);
-
     const passBtn = h('button', {
       type: 'button',
       class: 'btn btn-primary btn-block',
@@ -109,70 +87,17 @@ export function mount(root, ctx) {
     passWrap.classList.toggle('is-hidden', !canPass);
     passBtn.disabled = !canPass;
 
-    let active = null; // 目前按住卡片的 pointerId
-    let keyHeld = false;
-
-    const open = () => {
-      if (card.classList.contains('open')) return;
-      card.classList.add('open');
-      if (ctx.soundOn()) playSound('unfold');
-      back.removeAttribute('aria-hidden');
-      if (!canPass) {
-        canPass = true;
-        ctx.actions.markSeen();
-        passWrap.classList.remove('is-hidden');
-        passBtn.disabled = false;
-      }
-    };
-    const close = () => {
-      active = null;
-      keyHeld = false;
-      card.classList.remove('open');
-      back.setAttribute('aria-hidden', 'true');
-    };
-
-    const onDown = (e) => {
-      if (e.button != null && e.button > 0) return;
-      e.preventDefault();
-      if (active !== null) return;
-      active = e.pointerId;
-      // 觸控會自動 capture，放掉才收得到 pointerleave
-      try { if (card.hasPointerCapture(e.pointerId)) card.releasePointerCapture(e.pointerId); } catch { /* 略過 */ }
-      open();
-    };
-    const onEnd = (e) => { if (active !== null && e.pointerId === active) close(); };
-    const onMove = (e) => {
-      if (active === null || e.pointerId !== active) return;
-      const r = card.getBoundingClientRect();
-      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
-    };
-    const onKeyDown = (e) => {
-      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); keyHeld = true; open(); }
-    };
-    const onKeyUp = (e) => { if (keyHeld && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); close(); } };
-    const onHide = () => close();
-    const onVis = () => { if (document.visibilityState !== 'visible') close(); };
-    const stop = (e) => e.preventDefault();
-
-    card.addEventListener('pointerdown', onDown);
-    card.addEventListener('pointerup', onEnd);
-    card.addEventListener('pointercancel', onEnd);
-    card.addEventListener('pointerleave', onEnd);
-    card.addEventListener('pointermove', onMove);
-    card.addEventListener('contextmenu', stop);
-    card.addEventListener('touchstart', stop, { passive: false });
-    card.addEventListener('keydown', onKeyDown);
-    card.addEventListener('keyup', onKeyUp);
-    card.addEventListener('blur', onHide);
-    window.addEventListener('pointerup', onEnd, true);
-    window.addEventListener('pointercancel', onEnd, true);
-    window.addEventListener('blur', onHide);
-    window.addEventListener('pagehide', onHide);
-    document.addEventListener('visibilitychange', onVis);
+    const note = createNote(ctx, g, g.players[i], () => {
+      if (canPass) return;
+      canPass = true;
+      ctx.actions.markSeen();
+      passWrap.classList.remove('is-hidden');
+      passBtn.disabled = false;
+    });
 
     passBtn.addEventListener('click', () => {
       if (!canPass || mode !== 'look') return;
-      close();
+      note.close();
       ctx.actions.passToNext(false);
       mode = 'black';
       render();
@@ -182,25 +107,10 @@ export function mount(root, ctx) {
 
     root.append(
       topbar(ctx, progress(g)),
-      h('div', { class: 'stage look' }, card),
+      h('div', { class: 'stage look' }, note.card),
       passWrap);
-
-    const fit = () => fitWord(wordEl, card, isBlank ? 0.6 : 1);
-    fit();
-    if (document.fonts && document.fonts.load) {
-      document.fonts.load(`700 100px "LXGW WenKai TC"`, word).then(fit, () => {});
-    }
-    window.addEventListener('resize', fit);
-
-    cleanupLook = () => {
-      close();
-      window.removeEventListener('pointerup', onEnd, true);
-      window.removeEventListener('pointercancel', onEnd, true);
-      window.removeEventListener('blur', onHide);
-      window.removeEventListener('pagehide', onHide);
-      window.removeEventListener('resize', fit);
-      document.removeEventListener('visibilitychange', onVis);
-    };
+    note.start();
+    cleanupLook = note.destroy;
   }
 
   function renderDone(g) {
@@ -230,20 +140,4 @@ export function mount(root, ctx) {
       setDark(false);
     },
   };
-}
-
-/** 卡片尺寸固定；詞的字級依卡片內寬自動縮到一行放得下。 */
-export function fitWord(wordEl, card, scale = 1) {
-  const content = wordEl.parentElement;
-  const avail = content.clientWidth;
-  if (!avail) return;
-  const probe = document.createElement('span');
-  probe.className = 'note-word-probe';
-  probe.textContent = wordEl.textContent;
-  document.body.append(probe);
-  const w = probe.getBoundingClientRect().width;
-  probe.remove();
-  const max = Math.round(card.clientWidth * 0.22 * scale);
-  const size = w > 0 ? Math.min(max, Math.floor((100 * avail) / w)) : max;
-  wordEl.style.fontSize = `${size}px`;
 }

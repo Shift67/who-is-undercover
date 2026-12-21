@@ -654,7 +654,15 @@ function namesWithRole(st, role) {
       const role = st.game.players[st.game.dealing.index].role;
       await settle(p);
       // 頂部列只有進度數字會因「第幾位」而不同，和身分無關，截圖時排除
-      const buf = await p.screenshot({ clip: { x: 0, y: 72, width: IPAD.width, height: IPAD.height - 72 } });
+      // 等畫面穩定（連續兩張一樣）再比：網路慢時第一張卡的紙紋會晚一點畫完，跟身分無關
+      const clip = { x: 0, y: 72, width: IPAD.width, height: IPAD.height - 72 };
+      let buf = await p.screenshot({ clip });
+      for (let k = 0; k < 10; k++) {
+        await p.waitForTimeout(300);
+        const again = await p.screenshot({ clip });
+        if (again.equals(buf)) break;
+        buf = again;
+      }
       const dom = await p.evaluate(() => {
         const card = document.querySelector('.note');
         const r = card.getBoundingClientRect();

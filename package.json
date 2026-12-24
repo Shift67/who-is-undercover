@@ -7,6 +7,7 @@
     "test": "node tests/game.test.js",
     "check-words": "node scripts/check-words.js",
     "check-text": "node scripts/check-text.js",
-    "check-style": "node scripts/check-style.js"
+    "check-style": "node scripts/check-style.js",
+    "check-version": "node scripts/check-version.js"
   }
 }

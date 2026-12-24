@@ -2416,3 +2416,86 @@ html[data-stage="dark"] body {
     transition: none !important;
   }
 }
+
+/* ---------- 署名、版本號、更新紀錄 ---------- */
+/* 小字、低調。設定畫面最下方和選單裡各一份，遊戲畫面不顯示。 */
+
+.credit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  margin-top: 16px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.menu-panel .credit {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.credit-version {
+  /* 字小，但點擊範圍跟其他按鈕一樣至少 56px */
+  min-width: 56px;
+  min-height: 56px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.credit-version:active {
+  background: var(--line);
+}
+
+.overlay-changelog {
+  align-items: center;
+}
+
+.changelog {
+  text-align: left;
+}
+
+.changelog .dialog-title {
+  text-align: center;
+}
+
+.changelog-list {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  margin-top: 12px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.changelog-ver + .changelog-ver {
+  margin-top: 20px;
+}
+
+.changelog-ver-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.changelog-ver ul {
+  margin: 8px 0 0;
+  padding-left: 1.2em;
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.changelog-ver li + li {
+  margin-top: 6px;
+}
+
+.changelog .dialog-actions {
+  grid-template-columns: 1fr;
+}

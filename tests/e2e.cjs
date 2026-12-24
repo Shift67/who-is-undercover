@@ -1432,6 +1432,59 @@ function namesWithRole(st, role) {
     await page.context().close();
   });
 
+
+  await check('署名和版本號：設定畫面最下方、選單裡各一份，遊戲畫面不顯示；點版本號打開、關閉更新紀錄', async () => {
+    const page = await newPage(browser, IPHONE);
+    await seed(page, settings(4, 1, 0));
+    const credit = page.locator('.screen-setup .credit');
+    assert.equal(await credit.count(), 1);
+    assert.equal((await credit.locator('.credit-name').textContent()).trim(), 'by 大鼻子哥布林');
+    const ver = credit.locator('.credit-version');
+    assert.match((await ver.textContent()).trim(), /^v\d+\.\d+$/);
+    const vb = await ver.boundingBox();
+    assert.ok(vb.width >= 44 && vb.height >= 44, '版本號點擊範圍至少 44px');
+    // 捲到最下方時不能被固定的開始按鈕擋住
+    await ver.scrollIntoViewIfNeeded();
+    const bar = await page.locator('.start-bar').boundingBox();
+    const vb2 = await ver.boundingBox();
+    assert.ok(vb2.y + vb2.height <= bar.y, '版本號不能被開始按鈕擋住');
+    await ver.click();
+    const dlg = page.getByRole('dialog', { name: '更新紀錄' });
+    await dlg.waitFor();
+    assert.ok((await dlg.locator('.changelog-ver-title').first().textContent()).trim() === (await ver.textContent()).trim(), '最新一版在最上面');
+    await dlg.getByRole('button', { name: '關閉' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    // 點背景也能關
+    await ver.click();
+    await dlg.waitFor();
+    await page.mouse.click(5, 5);
+    await dlg.waitFor({ state: 'detached' });
+    // 遊戲中畫面不顯示
+    await startFromSetup(page);
+    await page.waitForSelector('.handoff-name');
+    assert.equal(await page.locator('.credit').count(), 0, '發詞畫面不顯示署名');
+    await dealAll(page);
+    assert.equal(await page.locator('.credit').count(), 0, '描述畫面不顯示署名');
+    // 選單裡有一份，點版本號會先關選單再打開更新紀錄
+    await page.getByRole('button', { name: '選單' }).click();
+    const mcredit = page.locator('.menu-panel .credit');
+    assert.equal((await mcredit.locator('.credit-name').textContent()).trim(), 'by 大鼻子哥布林');
+    await mcredit.locator('.credit-version').click();
+    await dlg.waitFor();
+    assert.equal(await page.locator('.menu-panel').count(), 0);
+    await dlg.getByRole('button', { name: '關閉' }).click();
+    await dlg.waitFor({ state: 'detached' });
+    // 重新整理：存檔還在
+    const before = await state(page);
+    await page.reload();
+    await page.getByRole('button', { name: '繼續' }).click();
+    await page.waitForSelector('.screen-describing');
+    const after = await state(page);
+    assert.equal(after.game.id, before.game.id);
+    assert.deepEqual(page.errors, []);
+    await page.context().close();
+  });
+
   // 3 人局玩到分出勝負：把臥底投出局
   async function playOneGame(page) {
     await dealAll(page);

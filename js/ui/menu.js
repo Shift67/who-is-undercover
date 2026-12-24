@@ -1,6 +1,7 @@
-// 右上角「選單」：暫停、復原上一次出局、結束這局、回設定。後兩者要二次確認。
+// 右上角「選單」：暫停、復原上一次出局、結束這局、回設定。後兩者要二次確認。最下方是署名和版本號。
 
 import { h, confirm } from './dom.js';
+import { credit } from './credit.js';
 
 let menuOpen = false;
 
@@ -68,7 +69,8 @@ export function openMenu(ctx) {
       const ok = await confirm({ title: '回設定？', body: '這局會直接結束，不會公布答案。', ok: '回設定' });
       if (ok) actions.quitToSetup();
     }),
-    item('關閉選單', null, close));
+    item('關閉選單', null, close),
+    credit(close));
 
   const wrap = h('div', {
     class: 'overlay overlay-menu',

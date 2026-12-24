@@ -1,5 +1,6 @@
 // SETUP 設定畫面：玩家、角色、規則、詞庫、怎麼玩、開始。
 
+import { credit } from './credit.js';
 import { h, button } from './dom.js';
 import {
   MIN_PLAYERS, MAX_PLAYERS, NAME_MAX, cleanName, fillEmptyName, suggestRoles,
@@ -549,7 +550,8 @@ export function mount(root, ctx) {
         chipNote,
         modeSeg,
         customBox),
-      h('section', { class: 'section section-last' }, howto)),
+      h('section', { class: 'section section-last' }, howto),
+      credit()),
     h('footer', { class: 'start-bar' }, reason, startBtn));
 
   renderNames();

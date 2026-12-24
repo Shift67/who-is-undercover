@@ -7,7 +7,7 @@
 // 最後一個人投完自動開票：最高票只有一人 → 出局；平票 → 平票加賽。
 // 點錯可以按「上一票投錯了」收回；最後一票投錯，可以從選單「復原上一次出局」回來重投。
 
-import { h, topbar } from './dom.js';
+import { h, topbar, nameStyle } from './dom.js';
 import { voteChoices, pickVoteColor } from '../game.js';
 import { vibrate } from '../device.js';
 import { playSound } from '../audio.js';
@@ -172,7 +172,9 @@ export function mount(root, ctx) {
 
     // 輪到誰：換人時淡入一下
     if (built.voterEl.textContent !== g.players[voterId].name) {
-      built.voterEl.textContent = g.players[voterId].name;
+      const name = g.players[voterId].name;
+      built.voterEl.textContent = name;
+      Object.assign(built.voterEl.style, nameStyle(name, 80, 36, '(min(100vw, 760px) - 48px)'));
       built.voterEl.classList.remove('fade-in');
       void built.voterEl.offsetWidth;
       built.voterEl.classList.add('fade-in');

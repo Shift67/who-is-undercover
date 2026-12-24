@@ -172,6 +172,7 @@ export function mount(root, ctx) {
     if (!v) v = fillEmptyName(visibleNames(), i);
     s.names[i] = v;
     if (input.value !== v) input.value = v;
+    fitNameInput(input);
     save();
     refresh();
   }
@@ -180,9 +181,10 @@ export function mount(root, ctx) {
     namesList.replaceChildren();
     visibleNames().forEach((name, i) => {
       let composing = false;
-      const input = h('input', {
+      // 用 textarea：長名字會自動換行、整個名字都看得到（按 Enter 不會換行，而是跳到下一格）
+      const input = h('textarea', {
         class: 'name-input',
-        type: 'text',
+        rows: '1',
         value: name,
         autocomplete: 'off',
         autocapitalize: 'off',
@@ -191,13 +193,16 @@ export function mount(root, ctx) {
         'aria-label': `第 ${i + 1} 位的名字`,
       });
       const limit = () => {
-        const chars = Array.from(input.value);
-        if (chars.length > NAME_MAX) input.value = chars.slice(0, NAME_MAX).join('');
+        const flat = input.value.replace(/[\r\n]+/g, '');
+        const chars = Array.from(flat);
+        const v = chars.length > NAME_MAX ? chars.slice(0, NAME_MAX).join('') : flat;
+        if (v !== input.value) input.value = v;
+        fitNameInput(input);
       };
       input.addEventListener('compositionstart', () => { composing = true; });
       input.addEventListener('compositionend', () => { composing = false; limit(); s.names[i] = input.value; refresh(); });
       input.addEventListener('input', () => {
-        if (!composing) limit();
+        if (!composing) limit(); else fitNameInput(input);
         s.names[i] = input.value;
         refresh();
       });
@@ -223,7 +228,11 @@ export function mount(root, ctx) {
         handle);
       namesList.append(row);
     });
+    fitAllNames();
   }
+
+  const fitAllNames = () => namesList.querySelectorAll('.name-input').forEach(fitNameInput);
+  window.addEventListener('resize', fitAllNames);
 
   // 拖曳排序：按住右邊的把手上下拖，放開後依新的順序存起來
   function startDrag(e, row) {
@@ -560,8 +569,19 @@ export function mount(root, ctx) {
   refresh();
 
   return {
-    destroy: () => seatMap.destroy(),
+    destroy: () => {
+      seatMap.destroy();
+      window.removeEventListener('resize', fitAllNames);
+    },
     update: () => refresh(),
     wordsLoaded: () => refresh(),
   };
+}
+
+/** 名字欄位的高度跟著內容長：名字長就多一行，不會被截掉。 */
+function fitNameInput(el) {
+  if (!el.isConnected) return;
+  el.style.height = 'auto';
+  const border = el.offsetHeight - el.clientHeight;
+  el.style.height = `${el.scrollHeight + border}px`;
 }

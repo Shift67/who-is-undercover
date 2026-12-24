@@ -3,7 +3,7 @@
 // 加賽後又平票：先問「再加賽一次」或「這輪沒有人出局」。
 // （舊的手動勾選平票畫面保留給舊存檔用。）
 
-import { h, topbar } from './dom.js';
+import { h, topbar, nameStyle } from './dom.js';
 
 export function mount(root, ctx) {
   function render() {
@@ -81,7 +81,7 @@ export function mount(root, ctx) {
         tally(g, t),
         h('h1', { class: 'screen-title' }, '平票的人每人再說一句'),
         h('p', { class: 'speak-lead' }, '輪到'),
-        h('p', { class: 'speak-name tie-current' }, g.players[currentId].name),
+        h('p', { class: 'speak-name tie-current', style: nameStyle(g.players[currentId].name, 80, 36, '(min(100vw, 760px) - 48px)') }, g.players[currentId].name),
         h('ol', { class: 'tie-order' }, t.order.map((id, i) => h('li', {
           class: `tie-item${i === t.pos ? ' is-current' : ''}${i < t.pos ? ' is-done' : ''}`,
         }, g.players[id].name)))),

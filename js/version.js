@@ -2,11 +2,18 @@
 // 每次上線版本號加 0.1（v1.9 的下一版是 v1.10），最新的放最上面，每版最多 6 條。
 // 離線快取的版本（sw.js 的 VERSION）是另外一個數字，不要混用。
 
-export const VERSION = '1.0';
+export const VERSION = '1.1';
 
 export const CREDIT = 'by 大鼻子哥布林';
 
 export const CHANGELOG = [
+  {
+    version: '1.1',
+    items: [
+      '名字最多可以取 20 個字',
+      '名字太長會自動換行，每個畫面都看得到完整的名字',
+    ],
+  },
   {
     version: '1.0',
     items: [

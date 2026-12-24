@@ -13,7 +13,7 @@ export const ROLE_LABEL = {
 
 export const MIN_PLAYERS = 3;
 export const MAX_PLAYERS = 12;
-export const NAME_MAX = 8;
+export const NAME_MAX = 20;
 
 // 3 到 12 人的建議角色數：[臥底, 白板]
 const SUGGESTED = {
@@ -96,7 +96,7 @@ export function defaultName(i) {
   return `玩家 ${i + 1}`;
 }
 
-/** 去頭尾空白、合併連續空白、最多 8 個字。 */
+/** 去頭尾空白、合併連續空白、最多 20 個字。 */
 export function cleanName(raw) {
   const s = String(raw ?? '').replace(/\s+/g, ' ').trim();
   return Array.from(s).slice(0, NAME_MAX).join('');

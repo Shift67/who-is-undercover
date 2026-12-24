@@ -994,7 +994,7 @@ function namesWithRole(st, role) {
     await page.context().close();
   });
 
-  await check('名字：重複不能開始、空白自動補回預設名、最多 8 個字', async () => {
+  await check('名字：重複不能開始、空白自動補回預設名、最多 20 個字', async () => {
     const page = await newPage(browser);
     await seed(page, settings(4, 1, 0));
     const inputs = page.locator('.name-input');
@@ -1005,9 +1005,9 @@ function namesWithRole(st, role) {
     await inputs.nth(1).fill('');
     await inputs.nth(1).blur();
     assert.equal(await inputs.nth(1).inputValue(), '玩家 2');
-    await inputs.nth(2).fill('一二三四五六七八九十');
+    await inputs.nth(2).fill('一二三四五六七八九十一二三四五六七八九十多出來');
     await inputs.nth(2).blur();
-    assert.equal(await inputs.nth(2).inputValue(), '一二三四五六七八');
+    assert.equal(await inputs.nth(2).inputValue(), '一二三四五六七八九十一二三四五六七八九十');
     assert.equal(await page.locator('.start-bar .btn-primary').isDisabled(), false);
     await page.context().close();
   });

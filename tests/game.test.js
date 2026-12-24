@@ -140,7 +140,7 @@ test('猜詞比對：去掉空白與標點、全形半形一樣', () => {
 
 test('名字：清理、補預設名、檢查重複', () => {
   assert.equal(G.cleanName('  小  明 '), '小 明');
-  assert.equal(G.cleanName('一二三四五六七八九十'), '一二三四五六七八');
+  assert.equal(G.cleanName('一二三四五六七八九十一二三四五六七八九十多出來'), '一二三四五六七八九十一二三四五六七八九十');
   assert.equal(G.fillEmptyName(['玩家 2', '', '玩家 3'], 1), '玩家 1');
   assert.equal(G.fillEmptyName(['玩家 1', ''], 1), '玩家 2');
   assert.equal(G.validateNames(['a', 'b', 'a']).ok, false);

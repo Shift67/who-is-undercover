@@ -230,7 +230,9 @@ function fitCenter(b, name, geo) {
   const R = geo.inner;
   const len = Math.max(1, Array.from(name).length);
   const maxPx = geo.wide ? 104 : 56;
-  const minPx = geo.wide ? 48 : 36;
+  // 長名字（最多 20 個字）分成最多 3 行，字可以再小一點，才不會整塊縮到看不見
+  const minPx = len > 8 ? (geo.wide ? 40 : 20) : (geo.wide ? 48 : 36);
+  const lines = len <= 6 ? 1 : len <= 12 ? 2 : 3;
   b.mark.style.setProperty('--mark-size', `${Math.max(160, Math.min(300, R * 1.1))}px`);
   let size = maxPx;
   for (let i = 0; i < 3; i++) {
@@ -240,7 +242,7 @@ function fitCenter(b, name, geo) {
     const half = Math.sqrt(Math.max(0, R * R - (hc / 2) * (hc / 2)));
     const w = Math.max(100, half * 2 - 8);
     b.center.style.width = `${w}px`;
-    size = Math.max(minPx, Math.min(maxPx, Math.floor(w / len)));
+    size = Math.max(minPx, Math.min(maxPx, Math.floor(w / Math.ceil(len / lines))));
   }
   b.centerName.style.fontSize = `${size}px`;
   b.centerName.classList.toggle('two-lines', size * len > parseFloat(b.center.style.width));

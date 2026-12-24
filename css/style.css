@@ -474,6 +474,16 @@ summary:focus-visible,
   border-color: var(--ink);
 }
 
+.name-input {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  line-height: 1.35;
+  padding-top: 13px;
+  padding-bottom: 13px;
+  overflow-wrap: anywhere;
+}
+
 .name-input.is-dup {
   border-color: var(--ink);
   border-width: 2.5px;
@@ -896,7 +906,9 @@ html[data-stage="dark"] body {
   font-family: var(--font-card);
   font-weight: 700;
   line-height: 1.15;
-  white-space: nowrap;
+  /* 名字太長就換行，不截掉 */
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 /* 名字進場：模糊到清楚、字距從寬收到正常（每個字用 transform 收攏），只跑一次 */
@@ -1315,7 +1327,12 @@ html[data-stage="dark"] body {
   font-size: var(--seat-font, 18px);
   font-weight: 700;
   line-height: 1.2;
-  white-space: nowrap;
+  /* 長名字換成幾行，不截掉 */
+  width: max-content;
+  max-width: 7.5em;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance;
   transform: translate(-50%, -50%) translateY(calc(-1 * var(--ext, 14px))) rotate(var(--tr, 180deg));
 }
 
@@ -1476,7 +1493,7 @@ html[data-stage="dark"] body {
   font-weight: 700;
   line-height: 1.1;
   color: var(--accent);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .speak-name.two-lines {
@@ -1544,7 +1561,7 @@ html[data-stage="dark"] body {
   font-size: 26px;
   font-weight: 700;
   line-height: 1.25;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .vote-lead {
@@ -1557,7 +1574,7 @@ html[data-stage="dark"] body {
   font-weight: 700;
   line-height: 1.15;
   color: var(--accent);
-  word-break: break-all;
+  overflow-wrap: anywhere;
   animation: fade 120ms ease-out both;
 }
 
@@ -1867,7 +1884,8 @@ html[data-stage="dark"] body {
   font-family: var(--font-card);
   font-weight: 700;
   line-height: 1.1;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
   color: var(--ink);
 }
 
@@ -2071,7 +2089,7 @@ html[data-stage="dark"] body {
 
 .res-name {
   font-weight: 700;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .res-name .stamp-mini {
@@ -2156,7 +2174,7 @@ html[data-stage="dark"] body {
   font-size: 26px;
   font-weight: 700;
   line-height: 1.35;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .dialog-body {
@@ -2498,4 +2516,10 @@ html[data-stage="dark"] body {
 
 .changelog .dialog-actions {
   grid-template-columns: 1fr;
+}
+
+/* 身分、結果是固定的短字，不跟著長名字擠成直排 */
+.res-role,
+.res-status {
+  white-space: nowrap;
 }

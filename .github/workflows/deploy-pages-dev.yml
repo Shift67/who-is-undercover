@@ -1,0 +1,79 @@
+# 推上 main 就部署到 Cloudflare Pages（who-is-undercover-tw.pages.dev）。
+# GitHub Pages 照原本的設定（從 main 根目錄發佈）自己更新，這裡不碰。
+# 金鑰只從 GitHub Secrets 讀：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID。
+name: 部署到 pages.dev
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pages-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CF_PROJECT: who-is-undercover-tw
+  SITE: https://who-is-undercover-tw.pages.dev
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 整理要上線的檔案（不含測試、腳本、說明文件）
+        run: |
+          mkdir dist
+          rsync -a ./ dist/ \
+            --exclude '.git' --exclude '.github' --exclude 'dist' \
+            --exclude 'tests' --exclude 'scripts' --exclude 'docs' \
+            --exclude '*.md' --exclude 'package.json' --exclude '.gitignore' --exclude '.nojekyll' \
+            --exclude 'preview.html' --exclude 'prev-*.png'
+          echo "共 $(find dist -type f | wc -l) 個檔案"
+
+      - name: 部署前檢查：線上有的頁面和檔案，新版都要有
+        run: |
+          set -euo pipefail
+          missing=0
+          need() { if [ -f "dist/$1" ]; then echo "有  $1"; else echo "::error::新版少了 $1"; missing=1; fi; }
+          # 固定要有的
+          for f in index.html ev.js privacy.html ads.txt robots.txt sitemap.xml google824918c13d487975.html; do need "$f"; done
+          # 線上 sitemap 列的每一頁
+          if ! curl -fsS --retry 3 "$SITE/sitemap.xml" -o live-sitemap.xml; then
+            echo "::error::抓不到線上的 sitemap.xml，為了安全先不部署"; exit 1
+          fi
+          for loc in $(grep -o '<loc>[^<]*</loc>' live-sitemap.xml | sed -e 's#<loc>##' -e 's#</loc>##'); do
+            path="${loc#$SITE}"; path="${path#/}"; path="${path%/}"
+            if [ -z "$path" ]; then need index.html; else need "$path.html"; fi
+          done
+          if [ "$missing" -ne 0 ]; then echo "::error::有檔案缺少，停止部署"; exit 1; fi
+
+      - name: 確認金鑰已設定
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::還沒在 GitHub Secrets 設定 CLOUDFLARE_API_TOKEN 和 CLOUDFLARE_ACCOUNT_ID"; exit 1
+          fi
+
+      - name: 部署
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@3 pages deploy dist --project-name="$CF_PROJECT" --branch=main --commit-dirty=true
+
+      - name: 確認 pages.dev 已經是新版本
+        run: |
+          want=$(grep -o "VERSION = '[0-9.]*'" js/version.js | grep -o "[0-9.]*")
+          for i in $(seq 1 20); do
+            got=$(curl -fsS "$SITE/js/version.js?t=$(date +%s)" | grep -o "VERSION = '[0-9.]*'" | grep -o "[0-9.]*" || true)
+            echo "pages.dev 目前 v$got，要的是 v$want"
+            [ "$got" = "$want" ] && exit 0
+            sleep 15
+          done
+          echo "::error::pages.dev 沒有變成 v$want"; exit 1

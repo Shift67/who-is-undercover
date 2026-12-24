@@ -1,7 +1,7 @@
 // Service worker：第一次打開時把所有檔案存起來，之後沒有網路也能玩。
 // 更新程式碼後，把 VERSION 加一，玩家下次打開就會換成新版。
 
-const VERSION = 'v11';
+const VERSION = 'v12';
 const CACHE = `who-is-undercover-${VERSION}`;
 
 const FILES = [

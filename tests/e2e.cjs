@@ -66,6 +66,9 @@ async function newPage(browser, viewport = IPAD, opts = {}) {
         + ' sessionStorage.setItem("evLog", JSON.stringify(window.__evLog)); };';
     return route.fulfill({ status: 200, contentType: 'text/javascript', body });
   });
+  // 線上版首頁的廣告和 4388 徽章是外部資源，測試時換成空的，不連外網
+  await context.route(/pagead2\.googlesyndication\.com|4388\.fun|cloudflareinsights\.com/, (route) =>
+    route.fulfill({ status: 200, contentType: route.request().resourceType() === 'image' ? 'image/png' : 'text/javascript', body: '' }));
   const page = await context.newPage();
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
@@ -1168,7 +1171,7 @@ function namesWithRole(st, role) {
         title: getComputedStyle(document.querySelector('.result-title')).fontFamily,
         words, rows,
         stamps: document.querySelectorAll('.result-table .stamp-mini').length,
-        extra: document.querySelectorAll('canvas, svg, img').length,
+        extra: document.querySelectorAll('.screen canvas, .screen svg, .screen img, .overlay canvas, .overlay svg, .overlay img').length, // 頁面角落的 4388 徽章不算
       };
     });
     assert.match(r.title, /LXGW WenKai TC/);

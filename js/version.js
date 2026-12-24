@@ -2,11 +2,18 @@
 // 每次上線版本號加 0.1（v1.9 的下一版是 v1.10），最新的放最上面，每版最多 6 條。
 // 離線快取的版本（sw.js 的 VERSION）是另外一個數字，不要混用。
 
-export const VERSION = '1.1';
+export const VERSION = '1.2';
 
 export const CREDIT = 'by 大鼻子哥布林';
 
 export const CHANGELOG = [
+  {
+    version: '1.2',
+    items: [
+      '加上玩法教學、描述技巧、常見問題和 12 類詞彙表',
+      '首頁最下方加上說明頁、隱私權政策和聯絡我們的連結',
+    ],
+  },
   {
     version: '1.1',
     items: [

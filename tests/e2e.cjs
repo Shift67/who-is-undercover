@@ -173,12 +173,11 @@ async function seatLayoutProblems(page) {
   });
 }
 
-// 輪到的人點一個名字 = 一票。等這一票記下來、防連點的鎖解開，再換下一個人。
+// 輪到的人點一個名字 = 一票。等這一票記下來，再換下一個人。
 async function castVote(page, name) {
   const before = await page.evaluate(() => localStorage.getItem('wiu.state'));
   await page.getByRole('button', { name: `投給 ${name}`, exact: true }).click();
   await page.waitForFunction((b) => localStorage.getItem('wiu.state') !== b, before);
-  await page.waitForTimeout(380);
 }
 
 /** 所有人輪流投票；pick(投票者名字, 可以投的名字) 回傳要投給誰。 */
@@ -383,15 +382,18 @@ function namesWithRole(st, role) {
     assert.equal((await page.locator('.vote-voter').textContent()).trim(), order[1], '換下一個人投');
     assert.equal(await page.locator('.vote-voters .is-done').count(), 1);
     assert.doesNotMatch(await page.locator('.screen-voting').textContent(), /\d+\s*票/, '投票中不顯示票數');
-    // 連點兩下不會變成兩票
+    // 連續快點：每一下都算一票，不用等
     const btn = page.getByRole('button', { name: `投給 ${order[0]}`, exact: true });
-    await btn.click();
-    await btn.click({ force: true }).catch(() => {});
-    await page.waitForTimeout(400);
+    const box = await btn.boundingBox();
+    for (const dx of [-20, 0, 20]) await page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2);
     st = await state(page);
-    assert.equal(st.game.vote.ballots.length, 2, '鎖住期間連點只算一票');
-    // 投錯了：收回
-    await page.getByRole('button', { name: /上一票投錯了/ }).click();
+    assert.equal(st.game.vote.ballots.length, 4, '連點三下算三票');
+    assert.equal(st.game.vote.ballots.slice(1).filter((b) => b.target === st.game.vote.ballots[1].target).length, 3);
+    assert.equal(await page.locator('.vote-btn .vote-stamp').count(), 4, '每一下都蓋一個章');
+    const zoom = await page.evaluate(() => (window.visualViewport ? window.visualViewport.scale : 1));
+    assert.equal(zoom, 1, '連點不會放大畫面');
+    // 投錯了：收回（收回連點的三票，再收回第一個人的那票）
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: /上一票投錯了/ }).click();
     st = await state(page);
     assert.equal(st.game.vote.ballots.length, 1);
     assert.equal((await page.locator('.vote-voter').textContent()).trim(), order[1], '收回後換那個人重投');

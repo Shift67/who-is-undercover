@@ -1538,7 +1538,13 @@ html[data-stage="dark"] body {
 }
 
 /* 紙片按鈕：按下去會被壓下（縮小、陰影變小） */
+.screen-voting,
+.vote-grid {
+  touch-action: manipulation;
+}
+
 .vote-btn {
+  -webkit-tap-highlight-color: transparent;
   position: relative;
   min-height: 88px;
   padding: 10px 12px;

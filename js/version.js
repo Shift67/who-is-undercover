@@ -2,11 +2,18 @@
 // 每次上線版本號加 0.1（v1.9 的下一版是 v1.10），最新的放最上面，每版最多 6 條。
 // 離線快取的版本（sw.js 的 VERSION）是另外一個數字，不要混用。
 
-export const VERSION = '1.2';
+export const VERSION = '1.3';
 
 export const CREDIT = 'by 大鼻子哥布林';
 
 export const CHANGELOG = [
+  {
+    version: '1.3',
+    items: [
+      '投票可以連續快點，每一下都算一票，不用等',
+      '投票時連點不會把畫面放大',
+    ],
+  },
   {
     version: '1.2',
     items: [

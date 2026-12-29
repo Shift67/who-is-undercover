@@ -12,7 +12,6 @@ import { voteChoices, pickVoteColor } from '../game.js';
 import { vibrate } from '../device.js';
 import { playSound } from '../audio.js';
 
-const LOCK_MS = 380; // 投完一票後短暫鎖住，避免同一個人連點兩下算成下一個人的票
 const LAST_VOTE_HOLD = 900; // 最後一票：先讓大家看到章和爆炸，再開票
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -55,7 +54,6 @@ function burst(x, y, level, color) {
 }
 
 export function mount(root, ctx) {
-  let lockUntil = 0;
   let pending = 0; // 最後一票的開票計時
   let built = null;
 
@@ -77,11 +75,19 @@ export function mount(root, ctx) {
       const btn = h('button', {
         type: 'button',
         class: 'vote-btn',
-        onClick: (e) => onVote(e, p.id),
+        // 手指一碰到就算一票，不等 click：連續快點每一下都算，也不會被當成雙擊放大
+        onPointerdown: (e) => {
+          if (e.pointerType !== 'mouse' || e.button === 0) { e.preventDefault(); onVote(e, p.id); }
+        },
+        // 鍵盤（Enter、空白鍵）沒有 pointerdown，只有 click
+        onClick: (e) => { if (e.detail === 0) onVote(e, p.id); },
       }, flame, marks, h('span', { class: 'vote-name' }, p.name), selfTag);
       buttons.set(p.id, { btn, marks, selfTag, flame, name: p.name, votes: 0, color: '' });
       return btn;
     }));
+    // iPad Safari：快速連點時擋掉「雙擊放大」。票已經在 pointerdown 算過了，不需要後面的 click。
+    grid.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    grid.addEventListener('dblclick', (e) => e.preventDefault());
     const voterEl = h('p', { class: 'vote-voter' });
     const hint = h('p', { class: 'vote-hint' },
       v.restrict ? '只能投平票的人，點一下就算一票' : '點你要投的人，點一下就算一票');
@@ -91,7 +97,6 @@ export function mount(root, ctx) {
       class: 'btn btn-block btn-quiet',
       onClick: () => {
         if (pending) return;
-        lockUntil = 0;
         ctx.actions.undoVote();
       },
     });
@@ -115,7 +120,7 @@ export function mount(root, ctx) {
   function onVote(e, target) {
     const g = game();
     const v = g.vote;
-    if (pending || Date.now() < lockUntil || v.ballots.length >= v.order.length) return;
+    if (pending || v.ballots.length >= v.order.length) return;
     const voterId = v.order[v.ballots.length];
     if (!voteChoices(g.players, voterId, v.restrict).includes(target)) return;
     const btn = e.currentTarget;
@@ -133,7 +138,6 @@ export function mount(root, ctx) {
     const prevColor = v.ballots.length ? v.ballots[v.ballots.length - 1].color : null;
     const color = pickVoteColor(prevColor);
 
-    lockUntil = Date.now() + LOCK_MS;
     burst(cx, cy, level, color);
     if (ctx.soundOn()) playSound('vote', level);
     vibrate(level >= 2 ? [20, 30, 40] : 20);

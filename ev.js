@@ -24,10 +24,13 @@
       }
     } catch (e) { /* 統計失敗不影響遊戲 */ }
   }
+  var __started = false;
   window.__ev = function (name) {
     if (["start", "complete", "replay"].indexOf(name) === -1) return;
+    if (name === "start") { if (__started) return; __started = true; }
     send(name);
   };
   // visit：每次頁面載入送一次，與 start 同一工具、同一來源判定，才能算開始遊玩比例。
-  send("visit");
+  var path = location.pathname;
+  if (path === "/" || path === "/index.html" || path === "/Cleaner_Simulator/" || path === "/Cleaner_Simulator/index.html") send("visit");
 })();
